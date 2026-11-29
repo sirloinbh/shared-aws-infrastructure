@@ -554,7 +554,7 @@ The account only had the 90-day CloudTrail event history. If a server key leaks,
 
 ## 15. (removed)
 
-The money-ledger Kakao skill webhook edge (#118) was removed before it was applied (#141): Kakao moves to mock-trading, which gets its own route later (#140). The receipt photo bucket stays (section 10).
+The money-ledger Kakao skill webhook edge (#118) was removed (#141, applied 2026-11-30: the distribution and function were destroyed and the firewall resource was replaced without port 8443): Kakao moves to mock-trading, which gets its own route later (#140). The receipt photo bucket stays (section 10).
 
 ## 16. cert-manager course certificate files (#136)
 
