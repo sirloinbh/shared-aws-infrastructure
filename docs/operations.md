@@ -91,9 +91,9 @@ Create an IAM user only for Terraform and use that user's access key. Since #79 
    - Creates the policy `terraform-role-boundary` (#85): the most any role that Terraform creates can do, namely list, read, upload, and delete files in the `sirloinbh-wiki-site-*` buckets and clear a CloudFront cache (`cloudfront:CreateInvalidation`). It is what the wiki deploy role needs, nothing more.
    - Creates the policy `terraform-server-user-boundary` (#88): the most any server user `sirloinbh-apps-*` can do, namely exactly what the four inline policies of section 10 allow together: upload to the backup bucket, write the `_acme-challenge.<root_domain>` TXT record (and list zones and wait for the change), read SSM parameters under `/sirloinbh/` in `ap-northeast-2`, and get, put, delete, and list the study-log files, and (#105) put CloudWatch metrics in the `ProjectStandards/Uptime` namespace and publish to the `sirloinbh-uptime-alerts` topic. It looks up the hosted zone of `daysofme.com`, so it stops if the zone is missing.
    - Creates the policy `terraform-boundary` and sets it as the user's permissions boundary. Whatever other policies say, the user can do no more than this: Lightsail, Route 53, Budgets, CloudFront, ACM, S3 buckets named `sirloinbh-*`, SSM parameters under `/sirloinbh/`, and, since #98, SNS topics, CloudWatch alarms and CloudTrail trails named `sirloinbh-*` or `workout-memo-*`, Cost Explorer anomaly monitors and subscriptions (read access to Cost Explorer), and the account-level S3 public access block, and IAM only on the server users `sirloinbh-apps-*`, the wiki deploy role `sirloinbh-wiki-*` and the GitHub OIDC provider, the `terraform-*` policies, and itself. It cannot assume roles, and it cannot attach any policy whose name does not start with `terraform-`. It can create a `sirloinbh-wiki-*` role, write a role's inline policy, or set a role's boundary only when that boundary is `terraform-role-boundary`, and it can never remove a role's boundary (#85). So a role with a wide inline policy, or one that trusts another repository, still can do no more than the role boundary allows. The same holds for the server users (#88): it can create a `sirloinbh-apps-*` user, write its inline policy, or set its boundary only when that boundary is `terraform-server-user-boundary`, it cannot attach a managed policy to one, and it can never remove a user's boundary. The `iam:CreateUser` and `iam:PutUserPolicy` of step 2 are therefore capped by this rule.
-   - Creates the policy `terraform-iam-self` and attaches it to the user: create, version, and delete policies named `terraform-*`, attach and detach them only on `user/terraform-workout`, read its own user, and set `terraform-server-user-boundary` on a `sirloinbh-apps-*` user (the inline policy of step 2 does not allow `iam:PutUserPermissionsBoundary`, and the user cannot edit it).
+   - Creates the policy `terraform-iam-self` and attaches it to the user: create, version, and delete policies named `terraform-*`, attach and detach them only on `user/terraform-workout`, read its own user, set `terraform-server-user-boundary` on a `sirloinbh-apps-*` user, and (#138) create, update (deactivate), and delete the access keys of `sirloinbh-apps-*` users for `scripts/server-key.sh` (section 10; the boundary allows the same three actions on the same users, so the key script never reaches the Terraform user or any other user) (the inline policy of step 2 does not allow `iam:PutUserPermissionsBoundary`, and the user cannot edit it).
    - The policies deny removing or changing the user's boundary, removing any user's boundary, and editing `terraform-boundary`, `terraform-iam-self`, `terraform-role-boundary`, or `terraform-server-user-boundary`. The last lines check this, the role and server user rules above, and what a server user can do under its boundary, with the IAM policy simulator.
-   - The boundary is a managed policy, which AWS limits to 6,144 characters without whitespace; it uses about 5,850 after #109 (the cost anomaly create actions need `"Resource": "*"`, because they support no resource type). Before adding more statements, check the size (`aws iam get-policy-version` on `terraform-boundary`, or render the heredoc and count) and prefer wildcards over new statements.
+   - The boundary is a managed policy, which AWS limits to 6,144 characters without whitespace; it used about 5,850 after #109 (the cost anomaly create actions need `"Resource": "*"`, because they support no resource type), and #138 added about 70 (three key actions on the `ServerUsers` statement). Before adding more statements, check the size (`aws iam get-policy-version` on `terraform-boundary`, or render the heredoc and count) and prefer wildcards over new statements.
 4. The other managed policies are Terraform resources in `iam.tf`; each document is `iam-policies/<name>.json`. They are managed policies, not inline ones, because all inline policies of one user share a 2,048-character limit, which the policy in step 2 nearly fills.
 
    | Policy | Since | What it lets Terraform do |
@@ -364,7 +364,11 @@ Every S3 bucket comes from `modules/private_bucket`, which has `prevent_destroy`
 
 ## 10. Creating the server keys (#7, #8)
 
-You cannot attach an IAM role to the server, so the server needs access keys to use AWS. Terraform does not create the keys (so that no secret key stays in the state). Create them in the console after apply.
+You cannot attach an IAM role to the server, so the server needs access keys to use AWS. Terraform does not create the keys (so that no secret key stays in the state). Since #138 the script `scripts/server-key.sh` creates each key after apply and writes it into the server's `.env` over SSH, without printing the secret. The console steps stay as a fallback (step 1).
+
+The script runs on your PC with the `workout-personal` profile (the Terraform user), reads the server address from the SSM parameter of section 6, and connects as `ubuntu` with `~/.ssh/workout-memo-lightsail` (override with `--ssh-host`, `--ssh-user`, `--ssh-key` or `SERVER_KEY_SSH_*`). It knows the variable names of the table below for each user; for another name pass `--vars <ID_VAR>,<SECRET_VAR>`. **One-time requirement**: the Terraform user may call `iam:CreateAccessKey`, `iam:UpdateAccessKey` and `iam:DeleteAccessKey` on `sirloinbh-apps-*` only after the bootstrap (section 1-2, step 3) is run again once after #138 is merged; before that the script stops with AccessDenied.
+
+**Trade-off (#138)**: the `workout-personal` key on your PC can now make keys for the server users, so a stolen PC key could mint a working key for any of them (each stays inside `terraform-server-user-boundary`, section 10-1, and the user cannot touch other users or itself). Before #138 it could only list them. The cost is accepted because it removes hand copying of secrets; keep the PC key protected like the server keys.
 
 All apps on the server share these users, so they are named `sirloinbh-apps-*`, not after a specific app (project-standards ADR-0010). On 2026-10-29 they were first created as `workout-memo-*` and renamed the same day (`iam:UpdateUser`, plan `2 to add, 2 to change, 2 to destroy`: the users are renamed in place and the inline policies are attached again). While renaming, the `Resource` of `ServerUsers` in 1-2 must contain both the old and the new names.
 
@@ -379,8 +383,12 @@ All apps on the server share these users, so they are named `sirloinbh-apps-*`, 
 | `sirloinbh-apps-uptime-alerts` (#105) | Only put CloudWatch metrics in the `ProjectStandards/Uptime` namespace and publish to the `sirloinbh-uptime-alerts` topic. It cannot read metrics, change alarms or subscribe | `AWS_ALERT_ACCESS_KEY_ID`, `AWS_ALERT_SECRET_ACCESS_KEY`, plus `AWS_ALERT_TOPIC_ARN` (= the `uptime_alert_topic_arn` output), `AWS_ALERT_REGION` and `AWS_ALERT_NAMESPACE` (read by `signals.sh` of the server proxy, project-standards `docs/server-proxy.md`, "AWS alert path") |
 | `sirloinbh-apps-secrets-reader` | Only read (`ssm:GetParameter`) SSM parameters under `/sirloinbh/shared/` and `/sirloinbh/<app>/` for the apps in `local.registry.secretApps` (the generated `apps.json`, read in `registry.tf`; project-standards ADR-0014) | `SECRETS_AWS_ACCESS_KEY_ID`, `SECRETS_AWS_SECRET_ACCESS_KEY` (read by every app whose `.env.example` tags a key with `@ssm=`, and by apps that use the Claude API) |
 
-1. Console → IAM → Users → the user above → Security credentials → Create access key → use case "Application running outside AWS". Write "lightsail-server" in the description tag.
-2. Connect to the server and put the keys above in one place, the shared file `/opt/project-standards/.env`. Do not put them in each app. Type the values only on the server and do not leave them in chat or docs. Create the file once:
+1. Make the key and write it into the server file with the script (it backs up the file as `<file>.bak.<time>` first, keeps mode 600, and deletes the new key again if the write fails). Example for cert-manager (the user suffix is the part after `sirloinbh-apps-`; `FILE_BUCKET` and `AWS_REGION` are set separately, see the table):
+   ```bash
+   bash scripts/server-key.sh create cert-manager-files /opt/cert-manager/.env --profile workout-personal
+   ```
+   Without the script: console → IAM → Users → the user above → Security credentials → Create access key → use case "Application running outside AWS", description "lightsail-server", and type the values only on the server.
+2. The shared file `/opt/project-standards/.env` holds the keys of the shared users, not each app. The script writes into an existing directory and creates the file if it is missing (mode 600); do not leave values in chat or docs. For a first setup of the shared file:
    ```bash
    sudo install -d -o ubuntu -g ubuntu -m 700 /opt/project-standards
    install -m 600 /dev/null /opt/project-standards/.env
@@ -388,7 +396,7 @@ All apps on the server share these users, so they are named `sirloinbh-apps-*`, 
    For an app's deploy script to read this file, the sync PR from project-standards#266 must be merged into that app.
 3. Backup: run `sudo bash /opt/<app>/deploy/install-backup.sh`, then `bash /opt/<app>/deploy/backup.sh dump`, and check that "uploaded ... to s3://..." appears.
 4. App keys: create the SSM parameter from your PC with `node tools/app-secrets.mjs set <parameter>` (project-standards; without a parameter it stores the Claude key at `/sirloinbh/shared/anthropic-api-key`), then check on the server that `bash /opt/<app>/deploy/ssm-get.sh <parameter> > /dev/null && echo ok` prints `ok` (the value is not printed).
-5. To change a key, follow section 10-2. If a server key leaks, delete this user's keys and replace every app key in SSM too.
+5. After the script wrote a key, recreate the app container that reads that `.env` with the app's own deploy script, then run the check of the matching step. To change a key, follow section 10-2. If a server key leaks, delete this user's keys (`bash scripts/server-key.sh deactivate` then `delete`, or the console) and replace every app key in SSM too.
 
 ### 10-0. Email for study-log (#120)
 
@@ -416,7 +424,7 @@ All server users (six since #120) carry the permissions boundary `terraform-serv
 The keys are long-lived and Terraform does not track them, so their age is checked by hand.
 
 - **Interval**: replace every key at least every 90 days, and at once when one may have leaked. Check the ages every 90 days (put it in your calendar).
-- **Age**: this lists each key's status and creation time for the six server users, with the personal profile. The Terraform user may call `iam:ListAccessKeys` on `sirloinbh-apps-*`:
+- **Age**: this lists each key's status and creation time for the six server users, with the personal profile. The Terraform user may call `iam:ListAccessKeys` on `sirloinbh-apps-*` (and, since #138, create, update and delete their keys):
   ```bash
   for u in backup-uploader certbot study-log-files study-log-mail uptime-alerts secrets-reader cert-manager-files; do
     echo "== sirloinbh-apps-$u"
@@ -424,12 +432,13 @@ The keys are long-lived and Terraform does not track them, so their age is check
   done
   ```
   A key past 90 days (compare `Created` with today) must be rotated. To see when a key was last used, run `aws iam get-access-key-last-used --access-key-id <key ID>`. That action is not in the Terraform user's boundary (it is read only; allowing it means a change to `scripts/bootstrap-iam.sh`), so run it with an admin identity or read "Last used" in the console (IAM → Users → the user → Security credentials). A key that was never used or not used for a long time can be deleted without a replacement, after you check which app reads it.
-- **Steps** (one user at a time; a user holds at most two keys):
-  1. Make the second key as in step 1 above, with the description "lightsail-server".
-  2. On the server, put the new values in `/opt/project-standards/.env` (or `/opt/study-log/.env` for `study-log-files` and `study-log-mail`), or in SSM for the apps' own keys. Type them only on the server.
+- **Steps** (one user at a time; a user holds at most two keys, and the script refuses a user that already has two):
+  1. Make the second key and write it into the server file: `bash scripts/server-key.sh rotate <user suffix> <server .env path> --profile workout-personal`, for example `rotate certbot /opt/project-standards/.env` or `rotate study-log-files /opt/study-log/.env`. The old key stays Active so the running app keeps working. (`--deactivate-old` deactivates it in the same run; use it only when you recreate the app right away.)
+  2. Recreate the app container that reads that file with the app's own deploy script, so it starts with the new key.
   3. Check the apps with the commands of the table's matching step: backup (step 3), SSM read (step 4), a study-log file upload, a certificate renewal dry run with `cert.sh`, or an uptime alert test.
-  4. Deactivate the old key (console → Make inactive) and wait a day for failures.
-  5. Delete the old key. If something fails after step 4, make the old key active again, fix the cause, and repeat.
+  4. Deactivate the old key: `bash scripts/server-key.sh deactivate <user suffix> <old access key ID> --profile workout-personal` (the script printed the exact line). Wait a day for failures.
+  5. Delete the old key: `bash scripts/server-key.sh delete <user suffix> <old access key ID> --profile workout-personal` (it refuses a key that is still Active). If something fails after step 4, make the old key active again (console, or `aws iam update-access-key --status Active`), fix the cause, and repeat.
+  6. Remove the `.env.bak.*` backups on the server (they hold the old secret).
 
 ## 11. Resize the server (from a snapshot)
 

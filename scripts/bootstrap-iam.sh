@@ -14,7 +14,8 @@
 #   2. Policy `terraform-boundary`: the most terraform-workout can ever do. It is set as the user's
 #      permissions boundary, so every policy Terraform writes for itself is capped by it.
 #   3. Policy `terraform-iam-self`: lets terraform-workout create, version and delete policies named
-#      `terraform-*` and attach them only to itself, and set the server user boundary on a server user.
+#      `terraform-*` and attach them only to itself, set the server user boundary on a server user, and
+#      create, deactivate and delete the access keys of the server users (scripts/server-key.sh, #138).
 #   All four are guarded: the user cannot edit or delete them or remove its own boundary, so
 #   Terraform cannot widen either cap.
 set -euo pipefail
@@ -387,7 +388,8 @@ BOUNDARY=$(cat <<EOF
       "Action": [
         "iam:DeleteUser", "iam:GetUser", "iam:UpdateUser", "iam:TagUser", "iam:UntagUser", "iam:ListUserTags",
         "iam:GetUserPolicy", "iam:DeleteUserPolicy", "iam:ListUserPolicies",
-        "iam:ListAttachedUserPolicies", "iam:ListAccessKeys", "iam:ListGroupsForUser"
+        "iam:ListAttachedUserPolicies", "iam:ListAccessKeys", "iam:ListGroupsForUser",
+        "iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey"
       ],
       "Resource": "arn:aws:iam::${ACCOUNT}:user/sirloinbh-apps-*"
     },
@@ -519,6 +521,12 @@ IAM_SELF=$(cat <<EOF
       "Condition": { "StringEquals": { "iam:PermissionsBoundary": "${SERVER_USER_BOUNDARY_ARN}" } }
     },
     {
+      "Sid": "ServerUserKeys",
+      "Effect": "Allow",
+      "Action": ["iam:CreateAccessKey", "iam:UpdateAccessKey", "iam:DeleteAccessKey"],
+      "Resource": "arn:aws:iam::${ACCOUNT}:user/sirloinbh-apps-*"
+    },
+    {
       "Sid": "ReadSelf",
       "Effect": "Allow",
       "Action": ["iam:GetUser", "iam:ListAttachedUserPolicies", "iam:ListUserPolicies", "iam:ListUserTags", "iam:ListGroupsForUser"],
@@ -618,6 +626,20 @@ expect_server_user_decision allowed sns:Publish "arn:aws:sns:${REGION}:${ACCOUNT
 expect_server_user_decision denied sns:Publish "arn:aws:sns:${REGION}:${ACCOUNT}:other-topic" "cannot publish to another topic"
 expect_server_user_decision denied sns:Subscribe "arn:aws:sns:${REGION}:${ACCOUNT}:${UPTIME_TOPIC}" "cannot subscribe to the uptime topic"
 expect_server_user_decision denied cloudwatch:PutMetricAlarm "arn:aws:cloudwatch:${REGION}:${ACCOUNT}:alarm:sirloinbh-uptime-heartbeat" "cannot change an alarm"
+
+# Server user keys (#138): scripts/server-key.sh makes, deactivates, and deletes the keys of the server
+# users. Allowed on sirloinbh-apps-* only, never on the Terraform user itself or any other user.
+for KEY_ACTION in iam:CreateAccessKey iam:UpdateAccessKey iam:DeleteAccessKey; do
+  expect_boundary_decision allowed "$KEY_ACTION" "$SERVER_USER" "boundary allows ${KEY_ACTION#iam:} on a server user"
+  expect_boundary_decision denied "$KEY_ACTION" "$USER_ARN" "boundary denies ${KEY_ACTION#iam:} on the Terraform user"
+  expect_boundary_decision denied "$KEY_ACTION" "arn:aws:iam::${ACCOUNT}:user/other-user" "boundary denies ${KEY_ACTION#iam:} on another user"
+done
+expect_decision allowed iam:CreateAccessKey "$SERVER_USER" "can create a server user key"
+expect_decision allowed iam:UpdateAccessKey "$SERVER_USER" "can deactivate a server user key"
+expect_decision allowed iam:DeleteAccessKey "$SERVER_USER" "can delete a server user key"
+expect_decision denied iam:CreateAccessKey "$USER_ARN" "cannot create a key for the Terraform user"
+expect_decision denied iam:CreateAccessKey "arn:aws:iam::${ACCOUNT}:user/other-user" "cannot create a key for another user"
+expect_server_user_decision denied iam:CreateAccessKey "$SERVER_USER" "cannot make keys for itself"
 
 # Alert and guard rail services (#98). The boundary names stay inside sirloinbh-* and workout-memo-*.
 ALERT_TOPIC="arn:aws:sns:${REGION}:${ACCOUNT}:sirloinbh-uptime-alerts"
