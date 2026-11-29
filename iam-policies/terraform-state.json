@@ -18,7 +18,9 @@
         "arn:aws:s3:::sirloinbh-study-log-files-*",
         "arn:aws:s3:::sirloinbh-study-log-files-*/*",
         "arn:aws:s3:::sirloinbh-money-ledger-photos-*",
-        "arn:aws:s3:::sirloinbh-money-ledger-photos-*/*"
+        "arn:aws:s3:::sirloinbh-money-ledger-photos-*/*",
+        "arn:aws:s3:::sirloinbh-cert-manager-files-*",
+        "arn:aws:s3:::sirloinbh-cert-manager-files-*/*"
       ]
     }
   ]
