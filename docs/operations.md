@@ -16,7 +16,6 @@ Run every command in this repo's folder. The profile name in the examples is `wo
 | study-log files (#53) | S3 `sirloinbh-study-log-files-<account ID>`, the original PDFs and photos of exercises; deleted or overwritten files stay recoverable for 30 days | a few cents for a few hundred MB (S3 Standard $0.025/GB-month), requests under $0.01 |
 | money-ledger receipt photos (money-ledger#300) | S3 `sirloinbh-money-ledger-photos-<account ID>`, private, deleted or overwritten photos stay recoverable for 30 days | cents for a few GB (S3 Standard $0.025/GB-month) |
 | cert-manager course certificate files (#136, cert-manager#238) | S3 `sirloinbh-cert-manager-files-<account ID>`, private, one PNG, JPEG or PDF (5 MB at most) per course certificate; deleted or overwritten files stay recoverable for 30 days | under $0.01 for tens of MB (S3 Standard $0.025/GB-month) |
-| money-ledger Kakao skill door (money-ledger#314, section 15) | One CloudFront distribution and one function in front of `POST /kakao/skill` | $0 for one person: the free allowance (10 million requests a month) covers it; no certificate or DNS record |
 | Terraform state (#63) | S3 `sirloinbh-terraform-state-<account ID>`, the state of this repo and its lock file; earlier versions kept 90 days (the newest 20 always) | under $0.01 (a few hundred KB, a few hundred requests a month) |
 | Reading the app keys (#8, #27) | SSM Parameter Store standard parameters, an IAM user | $0 |
 | App subdomains (#33) | Route 53 A records `<app>.daysofme.com` in the zone the domain registration created. The domain and the zone are billed yearly (project-standards `docs/costs.md`) | about $0.50 for the zone, queries under $0.01 |
@@ -553,17 +552,9 @@ The account only had the 90-day CloudTrail event history. If a server key leaks,
 - **Remove the trail**: delete `aws_cloudtrail.audit` first. The log bucket has `prevent_destroy`, as every bucket from the module does.
 
 
-## 15. Kakao skill webhook (money-ledger#314)
+## 15. (removed)
 
-Kakao i Open Builder calls the chatbot from Kakao's servers, so the skill needs a public HTTPS address, while the firewall let only `allowed_cidrs` reach the server when this was built (443 is public since #132; money-ledger still answers only signed-in users) (money-ledger `docs/kakao-webhook-access.md`). `money-ledger.tf` adds a CloudFront distribution that is the only public door.
-
-- **The edge** (`kakao-skill-edge.js`, a viewer-request function): only `POST /kakao/skill` passes; every other method and path gets a 404 from CloudFront and never reaches the server. Nothing is cached and all viewer headers, including `x-kakao-skill-secret`, are forwarded. The `kakao_skill_url` output is the URL to enter in Open Builder (`https://<id>.cloudfront.net/kakao/skill`), so no certificate or DNS record is needed.
-- **The origin**: `https://money-ledger.<root_domain>:<kakao_origin_port>` (default 8443). CloudFront's addresses cannot be listed, so `main.tf` opens that one TCP port to `0.0.0.0/0`; 22 and 80 stay on `allowed_cidrs` (443 is public since #132). This changes `aws_lightsail_instance_public_ports.app`, which is replaced on the next plan like any firewall change (section 6): SSH and the web are cut for a few seconds. A direct request to the port is safe to be public because of the next point.
-- **On the server (not Terraform, user step)**: the shared reverse proxy (project-standards `docs/server-proxy.md`) needs a second `server` block for `money-ledger.<root_domain>` that listens on `<kakao_origin_port>` with the same wildcard certificate and has one `location = /kakao/skill` that allows only `POST` and forwards to the API port on `127.0.0.1`; every other location returns 404. The app then checks the secret header, the user allowlist and its own rate limit (60 a minute per client IP).
-- **Rate limit**: the app's limit only. A WAF rate rule at the edge would cost about $6 a month (web ACL $5, rule $1); it is not added. Add it if the endpoint is ever flooded.
-- **Order**: merge; run the bootstrap again (section 1-2, step 3) because the server user boundary gained the photo statements; plan and show the user; apply only with the user's OK. The plan adds the photo bucket and its 6 settings, one IAM user and its inline policy, one CloudFront function and one distribution, and changes the firewall resource in place or by replacement; it must show no other replacement or deletion. Then set up the proxy block, `KAKAO_SKILL_SECRET` and `KAKAO_ALLOWED_USER_IDS` in the server `.env`, and enter the `kakao_skill_url` and the secret header in Open Builder (money-ledger #304, #314).
-- **Check after apply**: `curl -i https://<id>.cloudfront.net/` and `curl -i -X POST https://<id>.cloudfront.net/api/health` answer 404 (edge); `curl -i -X POST https://<id>.cloudfront.net/kakao/skill` without the header answers 403 (app); a real KakaoTalk message gets a reply.
-- **Take it down**: remove the `port_info` for the origin port and delete `aws_cloudfront_distribution.kakao_skill` and the function. Disable the distribution first; CloudFront deletes a disabled one after it has deployed.
+The money-ledger Kakao skill webhook edge (#118) was removed before it was applied (#141): Kakao moves to mock-trading, which gets its own route later (#140). The receipt photo bucket stays (section 10).
 
 ## 16. cert-manager course certificate files (#136)
 
