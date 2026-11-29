@@ -30,8 +30,6 @@ output "money_ledger_photos_user" { value = aws_iam_user.money_ledger_photos.nam
 # cert-manager course certificate files (#136): FILE_BUCKET and the user whose key goes in its server .env.
 output "cert_manager_files_bucket" { value = module.cert_manager_files.bucket }
 output "cert_manager_files_user" { value = aws_iam_user.cert_manager_files.name }
-# money-ledger Kakao skill (#314): the URL to enter in Kakao i Open Builder (together with the secret header).
-output "kakao_skill_url" { value = "https://${aws_cloudfront_distribution.kakao_skill.domain_name}/kakao/skill" }
 # study-log reminder email (#120): the user whose access key goes in study-log's server .env as SES_AWS_ACCESS_KEY_ID and
 # SES_AWS_SECRET_ACCESS_KEY, the region for SES_REGION, and the identity for REMINDER_EMAIL_FROM. The key is made in the console.
 output "study_log_mail_user" { value = aws_iam_user.study_log_mail.name }
