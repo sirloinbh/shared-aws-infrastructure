@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Creates and rotates the access key of a server IAM user (sirloinbh-apps-*) and writes it into the
+# server's .env over SSH (#138). Steps are in docs/operations.md sections 10 and 10-2.
+# Run it on the owner's PC, not on the server and not in CloudShell.
+#
+#   scripts/server-key.sh create     <user-suffix> <server-env-path> [options]
+#   scripts/server-key.sh rotate     <user-suffix> <server-env-path> [options]
+#   scripts/server-key.sh deactivate <user-suffix> <access-key-id>   [options]
+#   scripts/server-key.sh delete     <user-suffix> <access-key-id>   [options]
+#
+# <user-suffix> is the part after "sirloinbh-apps-", for example cert-manager-files.
+#   create      the user has no key yet: make one and write it into <server-env-path>.
+#   rotate      the user has one key: make the second key and write it, leaving the old key Active so the
+#               running app keeps working until you restart it. Add --deactivate-old to deactivate the old
+#               key in the same run (only when you restart the app right away).
+#   deactivate  make a key Inactive (it can be made Active again). Do this after the app runs on the new key.
+#   delete      delete a key that is already Inactive. Do this a day after deactivate.
+#
+# Options:
+#   --profile <name>     AWS profile (default: $SERVER_KEY_AWS_PROFILE or workout-personal). The default
+#                        profile is refused, and the caller must be the user terraform-workout.
+#   --vars <ID,SECRET>   Names of the two variables to write. Default: from the table below.
+#   --ssh-host <host>    Server address. Default: $SERVER_KEY_SSH_HOST, or the SSM parameter
+#                        /sirloinbh/shared/server-static-ip (docs/operations.md section 6).
+#   --ssh-user <user>    Default: $SERVER_KEY_SSH_USER or ubuntu.
+#   --ssh-key <file>     Default: $SERVER_KEY_SSH_KEY or ~/.ssh/workout-memo-lightsail.
+#   --deactivate-old     rotate only, see above.
+#
+# The secret key is never printed, never put on a command line, and never written to a local file: it goes
+# from the AWS CLI into a shell variable and through the stdin of ssh into the remote file. The remote file
+# is copied to <file>.bak.<time> first, and keeps mode 600.
+#
+# The permission is iam:CreateAccessKey, iam:UpdateAccessKey, and iam:DeleteAccessKey on user/sirloinbh-apps-*
+# for terraform-workout, which the bootstrap (scripts/bootstrap-iam.sh) grants.
+
+set -euo pipefail
+
+REGION="ap-northeast-2"
+IP_PARAMETER="/sirloinbh/shared/server-static-ip"
+TF_USER="terraform-workout"
+
+PROFILE="${SERVER_KEY_AWS_PROFILE:-workout-personal}"
+SSH_HOST="${SERVER_KEY_SSH_HOST:-}"
+SSH_USER="${SERVER_KEY_SSH_USER:-ubuntu}"
+SSH_KEY="${SERVER_KEY_SSH_KEY:-$HOME/.ssh/workout-memo-lightsail}"
+VARS=""
+DEACTIVATE_OLD=0
+
+say() { printf 'OK %s\n' "$*"; }
+fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# Variable names per user, from the table in docs/operations.md section 10.
+vars_for() {
+  case "$1" in
+    backup-uploader) echo "BACKUP_AWS_ACCESS_KEY_ID BACKUP_AWS_SECRET_ACCESS_KEY" ;;
+    certbot) echo "CERTBOT_AWS_ACCESS_KEY_ID CERTBOT_AWS_SECRET_ACCESS_KEY" ;;
+    secrets-reader) echo "SECRETS_AWS_ACCESS_KEY_ID SECRETS_AWS_SECRET_ACCESS_KEY" ;;
+    uptime-alerts) echo "AWS_ALERT_ACCESS_KEY_ID AWS_ALERT_SECRET_ACCESS_KEY" ;;
+    study-log-mail) echo "SES_AWS_ACCESS_KEY_ID SES_AWS_SECRET_ACCESS_KEY" ;;
+    study-log-files | money-ledger-photos | cert-manager-files) echo "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY" ;;
+    *) return 1 ;;
+  esac
+}
+
+# --- Arguments --------------------------------------------------------------------------------
+[ $# -ge 1 ] || usage
+CMD="$1"; shift
+case "$CMD" in create | rotate | deactivate | delete) ;; -h | --help | help) usage ;; *) usage ;; esac
+
+POSITIONAL=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --profile) [ $# -ge 2 ] || fail "--profile needs a value"; PROFILE="$2"; shift 2 ;;
+    --vars) [ $# -ge 2 ] || fail "--vars needs a value"; VARS="$2"; shift 2 ;;
+    --ssh-host) [ $# -ge 2 ] || fail "--ssh-host needs a value"; SSH_HOST="$2"; shift 2 ;;
+    --ssh-user) [ $# -ge 2 ] || fail "--ssh-user needs a value"; SSH_USER="$2"; shift 2 ;;
+    --ssh-key) [ $# -ge 2 ] || fail "--ssh-key needs a value"; SSH_KEY="$2"; shift 2 ;;
+    --deactivate-old) DEACTIVATE_OLD=1; shift ;;
+    -h | --help) usage ;;
+    --*) fail "unknown option: $1" ;;
+    *) POSITIONAL+=("$1"); shift ;;
+  esac
+done
+[ "${#POSITIONAL[@]}" -eq 2 ] || usage
+SUFFIX="${POSITIONAL[0]}"
+ARG2="${POSITIONAL[1]}"
+
+[[ "$SUFFIX" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || fail "user suffix must be lowercase letters, digits, and hyphens: $SUFFIX"
+case "$PROFILE" in "" | default) fail "use the personal profile (workout-personal), never the default profile" ;; esac
+[ "$DEACTIVATE_OLD" -eq 0 ] || [ "$CMD" = rotate ] || fail "--deactivate-old works only with rotate"
+
+IAM_USER="sirloinbh-apps-${SUFFIX}"
+aws_iam() { aws iam "$@" --profile "$PROFILE"; }
+
+# Confirm the profile is the Terraform user, so a company profile is never used (AGENTS.md).
+CALLER=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text) \
+  || fail "cannot read the caller of profile $PROFILE"
+case "$CALLER" in
+  *":user/${TF_USER}") say "profile $PROFILE is ${TF_USER}" ;;
+  *) fail "profile $PROFILE is not the user ${TF_USER}; use the personal profile" ;;
+esac
+
+# Access key ids and statuses of the user, one "id status" per line.
+list_keys() {
+  aws_iam list-access-keys --user-name "$IAM_USER" \
+    --query 'AccessKeyMetadata[].[AccessKeyId,Status]' --output text
+}
+
+# --- deactivate and delete (no SSH, no secret) ------------------------------------------------
+if [ "$CMD" = deactivate ] || [ "$CMD" = delete ]; then
+  KEY_ID="$ARG2"
+  [[ "$KEY_ID" =~ ^AKIA[A-Z0-9]{12,}$ ]] || fail "second argument must be an access key id (AKIA...)"
+  STATUS=$(list_keys | awk -v k="$KEY_ID" '$1 == k { print $2 }')
+  [ -n "$STATUS" ] || fail "$IAM_USER has no key $KEY_ID"
+  if [ "$CMD" = deactivate ]; then
+    aws_iam update-access-key --user-name "$IAM_USER" --access-key-id "$KEY_ID" --status Inactive
+    say "deactivated $KEY_ID of $IAM_USER; wait a day for failures, then: scripts/server-key.sh delete $SUFFIX $KEY_ID"
+    say "to undo: aws iam update-access-key --user-name $IAM_USER --access-key-id $KEY_ID --status Active --profile $PROFILE"
+  else
+    [ "$STATUS" = Inactive ] || fail "key $KEY_ID is $STATUS; deactivate it first and wait a day"
+    aws_iam delete-access-key --user-name "$IAM_USER" --access-key-id "$KEY_ID"
+    say "deleted $KEY_ID of $IAM_USER"
+  fi
+  exit 0
+fi
+
+# --- create and rotate ------------------------------------------------------------------------
+ENV_PATH="$ARG2"
+case "$ENV_PATH" in
+  /*) ;;
+  *) fail "the server env path must be absolute, for example /opt/cert-manager/.env" ;;
+esac
+[[ "$ENV_PATH" =~ ^/[A-Za-z0-9._/-]+$ ]] || fail "the server env path has characters outside A-Z a-z 0-9 . _ / -"
+
+if [ -n "$VARS" ]; then
+  ID_VAR="${VARS%%,*}"; SECRET_VAR="${VARS#*,}"
+else
+  read -r ID_VAR SECRET_VAR < <(vars_for "$SUFFIX") \
+    || fail "no variable names known for $SUFFIX; pass --vars <ID_VAR>,<SECRET_VAR>"
+fi
+[[ "$ID_VAR" =~ ^[A-Z][A-Z0-9_]*$ && "$SECRET_VAR" =~ ^[A-Z][A-Z0-9_]*$ && "$ID_VAR" != "$SECRET_VAR" ]] \
+  || fail "--vars must be two different names like AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY"
+
+[ -f "$SSH_KEY" ] || fail "SSH key not found: $SSH_KEY (--ssh-key or SERVER_KEY_SSH_KEY)"
+
+KEYS=$(list_keys)
+COUNT=$(printf '%s' "$KEYS" | grep -c . || true)
+OLD_KEY_ID=""
+if [ "$CMD" = create ]; then
+  [ "$COUNT" -eq 0 ] || fail "$IAM_USER already has $COUNT key(s); use rotate to replace it"
+else
+  [ "$COUNT" -ne 2 ] || fail "$IAM_USER already has 2 keys (the most IAM allows); finish the last rotation: deactivate, then delete the old key"
+  [ "$COUNT" -eq 1 ] || fail "$IAM_USER has no key; use create"
+  OLD_KEY_ID=$(printf '%s' "$KEYS" | awk '{ print $1 }')
+fi
+
+if [ -z "$SSH_HOST" ]; then
+  SSH_HOST=$(aws ssm get-parameter --name "$IP_PARAMETER" --region "$REGION" --profile "$PROFILE" \
+    --query Parameter.Value --output text) || fail "cannot read $IP_PARAMETER; pass --ssh-host"
+fi
+[[ "$SSH_HOST" =~ ^[A-Za-z0-9.:-]+$ ]] || fail "the server address has unexpected characters"
+
+# The remote script holds no secret. It reads the key id and the secret from stdin (two lines), backs up
+# the file, replaces the two variables, and keeps mode 600. printf is a shell builtin, so the secret does
+# not show in the process list.
+REMOTE_SCRIPT='set -eu
+umask 077
+f=$1; idv=$2; sv=$3
+IFS= read -r id
+IFS= read -r secret
+[ -n "$id" ] && [ -n "$secret" ] || { echo "no key received" >&2; exit 1; }
+dir=$(dirname "$f")
+[ -d "$dir" ] || { echo "missing directory $dir" >&2; exit 1; }
+tmp=$(mktemp "$f.new.XXXXXX")
+trap '"'"'rm -f "$tmp"'"'"' EXIT
+bak=""
+if [ -f "$f" ]; then
+  bak="$f.bak.$(date +%Y%m%d%H%M%S)"
+  cp -p "$f" "$bak"
+  chmod 600 "$bak"
+  grep -v -E "^(${idv}|${sv})=" "$f" > "$tmp" || true
+  chown --reference="$f" "$tmp" 2>/dev/null || true
+  if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp")" ]; then echo >> "$tmp"; fi
+fi
+printf "%s=%s\n%s=%s\n" "$idv" "$id" "$sv" "$secret" >> "$tmp"
+chmod 600 "$tmp"
+mv "$tmp" "$f"
+trap - EXIT
+echo "WRITTEN $f backup=${bak:-none}"'
+
+REMOTE_CMD=$(printf 'bash -c %q _ %q %q %q' "$REMOTE_SCRIPT" "$ENV_PATH" "$ID_VAR" "$SECRET_VAR")
+
+# Make the new key. The aws output is held in variables only. xtrace stays off.
+set +x
+NEW=$(aws_iam create-access-key --user-name "$IAM_USER" \
+  --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text) || fail "cannot create a key for $IAM_USER (was the bootstrap rerun after #138?)"
+NEW_ID="${NEW%%$'\t'*}"
+NEW_SECRET="${NEW#*$'\t'}"
+unset NEW
+[[ "$NEW_ID" =~ ^AKIA[A-Z0-9]{12,}$ && -n "$NEW_SECRET" ]] || fail "unexpected answer from create-access-key"
+say "created key $NEW_ID for $IAM_USER"
+
+RESULT=$(printf '%s\n%s\n' "$NEW_ID" "$NEW_SECRET" \
+  | ssh -i "$SSH_KEY" "${SSH_USER}@${SSH_HOST}" "$REMOTE_CMD") || RESULT=""
+unset NEW_SECRET
+case "$RESULT" in
+  WRITTEN\ *) say "$RESULT" ;;
+  *)
+    # The key never reached the server, so nothing uses it: remove it so the user is not left with a stray key.
+    if aws_iam delete-access-key --user-name "$IAM_USER" --access-key-id "$NEW_ID"; then
+      fail "writing to the server failed; the new key $NEW_ID was deleted again, nothing changed"
+    fi
+    fail "writing to the server failed and the new key $NEW_ID could not be deleted; delete it: aws iam delete-access-key --user-name $IAM_USER --access-key-id $NEW_ID --profile $PROFILE"
+    ;;
+esac
+
+say "wrote $ID_VAR and $SECRET_VAR to $ENV_PATH on the server (mode 600)"
+if [ "$CMD" = rotate ]; then
+  if [ "$DEACTIVATE_OLD" -eq 1 ]; then
+    aws_iam update-access-key --user-name "$IAM_USER" --access-key-id "$OLD_KEY_ID" --status Inactive
+    say "deactivated the old key $OLD_KEY_ID; if an app fails, make it Active again (console, or update-access-key --status Active)"
+  else
+    say "the old key $OLD_KEY_ID is still Active so the running app keeps working"
+  fi
+fi
+
+cat <<EOF
+
+Next steps:
+  1. Recreate the app container that reads $ENV_PATH with that app's own deploy script (the file is read
+     when the container starts), then run the check for this user from docs/operations.md section 10.
+EOF
+if [ "$CMD" = rotate ]; then
+  if [ "$DEACTIVATE_OLD" -eq 0 ]; then
+    cat <<EOF
+  2. When the app works on the new key, deactivate the old key:
+       scripts/server-key.sh deactivate $SUFFIX $OLD_KEY_ID --profile $PROFILE
+  3. A day later, if nothing failed, delete it:
+       scripts/server-key.sh delete $SUFFIX $OLD_KEY_ID --profile $PROFILE
+EOF
+  else
+    cat <<EOF
+  2. A day later, if nothing failed, delete the old key:
+       scripts/server-key.sh delete $SUFFIX $OLD_KEY_ID --profile $PROFILE
+EOF
+  fi
+fi
+cat <<EOF
+  Last: remove the .env backup(s) on the server when you no longer need them (they hold the old secret):
+       ssh -i $SSH_KEY ${SSH_USER}@<server> 'rm -i ${ENV_PATH}.bak.*'
+EOF
