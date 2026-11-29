@@ -1,7 +1,7 @@
 # money-ledger receipt photo bucket (sirloinbh/money-ledger#300).
 #
 # Private, one server key, like the study-log files (files.tf). The Kakao skill door that #118 added
-# here was removed (#141): Kakao moves to mock-trading, which gets its own route later (#140).
+# here was removed and destroyed (#141): Kakao moves to mock-trading, which gets its own route later (#140).
 
 # --- 1. Receipt photos ---------------------------------------------------------------------------
 # The app stores each photo under a key it chooses and reads and deletes it by key. The backup (#298)
