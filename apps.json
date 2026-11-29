@@ -8,7 +8,8 @@
     "money-ledger",
     "cert-manager",
     "plan-routine",
-    "dev-career-portfolio"
+    "dev-career-portfolio",
+    "mock-trading"
   ],
   "sharedServices": [
     "auth",
@@ -23,6 +24,7 @@
     "cert-manager",
     "plan-routine",
     "dev-career-portfolio",
+    "mock-trading",
     "shared-auth",
     "shared-ai"
   ]
