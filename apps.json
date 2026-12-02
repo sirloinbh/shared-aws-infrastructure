@@ -9,7 +9,8 @@
     "cert-manager",
     "plan-routine",
     "dev-career-portfolio",
-    "mock-trading"
+    "mock-trading",
+    "news-digest"
   ],
   "sharedServices": [
     "auth",
@@ -25,6 +26,7 @@
     "plan-routine",
     "dev-career-portfolio",
     "mock-trading",
+    "news-digest",
     "shared-auth",
     "shared-ai"
   ]
