@@ -30,6 +30,8 @@ output "money_ledger_photos_user" { value = aws_iam_user.money_ledger_photos.nam
 # cert-manager course certificate files (#136): FILE_BUCKET and the user whose key goes in its server .env.
 output "cert_manager_files_bucket" { value = module.cert_manager_files.bucket }
 output "cert_manager_files_user" { value = aws_iam_user.cert_manager_files.name }
+output "life_journal_photos_bucket" { value = module.life_journal_photos.bucket }
+output "life_journal_photos_user" { value = aws_iam_user.life_journal_photos.name }
 # study-log reminder email (#120): the user whose access key goes in study-log's server .env as SES_AWS_ACCESS_KEY_ID and
 # SES_AWS_SECRET_ACCESS_KEY, the region for SES_REGION, and the identity for REMINDER_EMAIL_FROM. The key is made in the console.
 output "study_log_mail_user" { value = aws_iam_user.study_log_mail.name }
