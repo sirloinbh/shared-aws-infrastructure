@@ -10,7 +10,8 @@
     "plan-routine",
     "dev-career-portfolio",
     "mock-trading",
-    "news-digest"
+    "news-digest",
+    "home"
   ],
   "sharedServices": [
     "auth",
@@ -27,6 +28,7 @@
     "dev-career-portfolio",
     "mock-trading",
     "news-digest",
+    "home",
     "shared-auth",
     "shared-ai"
   ]

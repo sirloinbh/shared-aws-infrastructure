@@ -1,5 +1,5 @@
 {
-  "centralSha": "7322543b128d9b2be6d2cfcede0ce3a42b380869",
+  "centralSha": "1ef99769184152e931fbef13040c1241ccc66dc7",
   "profile": "infra",
   "project": null,
   "files": {
@@ -100,7 +100,7 @@
     },
     ".github/workflows/ci.yml": {
       "mode": "full",
-      "sha256": "0c6995e42773f760e4f74267b0533f78c9b03e6e3a7a634c022bc559f1a4a912",
+      "sha256": "b6e71e4d0f5dab8c43fbd1759806c6b59246c4ee5b7a82933d136ddae675e9e1",
       "source": "templates/infra/.github/workflows/ci.yml.tmpl"
     },
     ".gitignore": {
@@ -165,13 +165,18 @@
     },
     "apps.json": {
       "mode": "full",
-      "sha256": "047dfb310da2bcc717f329ea1a741ff22ef7bc31395af239f3eb311b140f57a1",
+      "sha256": "87cb27d6dc80f699ea2dfc99dee00fe1b128994fe8677abc45fc3d185c0b4c17",
       "source": "scripts/lib/generated.mjs"
     },
     "CLAUDE.md": {
       "mode": "full",
       "sha256": "f44752fd4b2eb8b0813cfc2544b9a4d263942774021495afc3c2ddbb59628971",
       "source": "templates/infra/CLAUDE.md.tmpl"
+    },
+    "LICENSE": {
+      "mode": "full",
+      "sha256": "27a3b8369bfd234cb91ba0a299afba3cec8befc7e06286a365a42d5854bf4578",
+      "source": "templates/common/LICENSE"
     },
     "skills/orca-lanes/SKILL.md": {
       "mode": "full",
