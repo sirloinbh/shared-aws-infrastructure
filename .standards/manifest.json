@@ -1,5 +1,5 @@
 {
-  "centralSha": "1ef99769184152e931fbef13040c1241ccc66dc7",
+  "centralSha": "a1a741f4b0536b530e4b22ddac91e753cd79a5e1",
   "profile": "infra",
   "project": null,
   "files": {
@@ -100,7 +100,7 @@
     },
     ".github/workflows/ci.yml": {
       "mode": "full",
-      "sha256": "b6e71e4d0f5dab8c43fbd1759806c6b59246c4ee5b7a82933d136ddae675e9e1",
+      "sha256": "e5b33b7f99a53c657338875480e55c6c10f2ad67942a65957c262ba5d3fe5c24",
       "source": "templates/infra/.github/workflows/ci.yml.tmpl"
     },
     ".gitignore": {
