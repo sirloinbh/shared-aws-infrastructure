@@ -1,5 +1,5 @@
 {
-  "centralSha": "44201e6be7664f2570289aa8f6fe8a5157b6b3a8",
+  "centralSha": "91dd2818513ee6053098fa050b767857d988720b",
   "profile": "infra",
   "project": null,
   "files": {
@@ -140,7 +140,7 @@
     },
     ".standards/lib/render.mjs": {
       "mode": "full",
-      "sha256": "4d6e68367c0d24b2d5771cd5cfad0bcb6e28a9d16efa975b01be7517f2ae1a93",
+      "sha256": "79c6a253da66075d2343b7b11e9ad7030d50ea51937c4029216614233a4ad7f0",
       "source": "scripts/lib/render.mjs"
     },
     ".standards/lib/screen-checks.mjs": {
