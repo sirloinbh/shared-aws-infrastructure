@@ -58,7 +58,7 @@ vars_for() {
     secrets-reader) echo "SECRETS_AWS_ACCESS_KEY_ID SECRETS_AWS_SECRET_ACCESS_KEY" ;;
     uptime-alerts) echo "AWS_ALERT_ACCESS_KEY_ID AWS_ALERT_SECRET_ACCESS_KEY" ;;
     study-log-mail) echo "SES_AWS_ACCESS_KEY_ID SES_AWS_SECRET_ACCESS_KEY" ;;
-    study-log-files | money-ledger-photos | cert-manager-files) echo "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY" ;;
+    study-log-files | money-ledger-photos | cert-manager-files | life-journal-photos) echo "AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY" ;;
     *) return 1 ;;
   esac
 }
