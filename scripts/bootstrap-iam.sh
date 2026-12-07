@@ -8,7 +8,7 @@
 #      (upload the wiki site and clear its cache). terraform-boundary lets the user create a role,
 #      write its policy, or set its boundary only with this boundary, and never remove it (#85).
 #   1b. Policy `terraform-server-user-boundary`: the most a server user (`sirloinbh-apps-*`) can ever
-#      do (upload backups, write the certbot TXT record, read app keys, use the study-log, money-ledger and cert-manager files, send the
+#      do (upload backups, write the certbot TXT record, read app keys, use the study-log, money-ledger, cert-manager and life-journal files, send the
 #      uptime metrics, publish to the uptime topic and send email through SES, #120). The
 #      same rules as for roles hold for these users and their inline policies (#88).
 #   2. Policy `terraform-boundary`: the most terraform-workout can ever do. It is set as the user's
@@ -197,6 +197,7 @@ BACKUP_BUCKET="sirloinbh-db-backups-${ACCOUNT}"
 FILES_BUCKET="sirloinbh-study-log-files-${ACCOUNT}"
 PHOTOS_BUCKET="sirloinbh-money-ledger-photos-${ACCOUNT}"
 CERT_FILES_BUCKET="sirloinbh-cert-manager-files-${ACCOUNT}"
+LJ_PHOTOS_BUCKET="sirloinbh-life-journal-photos-${ACCOUNT}"
 SERVER_USER_BOUNDARY=$(cat <<EOF
 {
   "Version": "2012-10-17",
@@ -280,6 +281,18 @@ SERVER_USER_BOUNDARY=$(cat <<EOF
       "Effect": "Allow",
       "Action": "s3:ListBucket",
       "Resource": "arn:aws:s3:::${CERT_FILES_BUCKET}"
+    },
+    {
+      "Sid": "LifeJournalPhotos",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::${LJ_PHOTOS_BUCKET}/photos/*"
+    },
+    {
+      "Sid": "LifeJournalPhotosList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::${LJ_PHOTOS_BUCKET}"
     },
     {
       "Sid": "StudyLogMail",
@@ -613,6 +626,10 @@ expect_server_user_decision denied s3:PutBucketVersioning "arn:aws:s3:::${PHOTOS
 expect_server_user_decision allowed s3:PutObject "arn:aws:s3:::${CERT_FILES_BUCKET}/x" "can put a cert-manager file"
 expect_server_user_decision allowed s3:ListBucket "arn:aws:s3:::${CERT_FILES_BUCKET}" "can list the cert-manager files"
 expect_server_user_decision denied s3:PutBucketVersioning "arn:aws:s3:::${CERT_FILES_BUCKET}" "cannot change the cert-manager files bucket"
+expect_server_user_decision allowed s3:PutObject "arn:aws:s3:::${LJ_PHOTOS_BUCKET}/photos/x" "can put a life-journal photo"
+expect_server_user_decision denied s3:PutObject "arn:aws:s3:::${LJ_PHOTOS_BUCKET}/other/x" "cannot write outside photos/ in the life-journal bucket"
+expect_server_user_decision allowed s3:ListBucket "arn:aws:s3:::${LJ_PHOTOS_BUCKET}" "can list the life-journal photos"
+expect_server_user_decision denied s3:PutBucketVersioning "arn:aws:s3:::${LJ_PHOTOS_BUCKET}" "cannot change the life-journal photos bucket"
 MAIL_IDENTITY="arn:aws:ses:${REGION}:${ACCOUNT}:identity/reminder@example.com"
 expect_server_user_decision allowed ses:SendEmail "$MAIL_IDENTITY" "can send email from an identity"
 expect_server_user_decision denied ses:SendRawEmail "$MAIL_IDENTITY" "cannot send raw email"
