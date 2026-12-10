@@ -11,7 +11,8 @@
     "dev-career-portfolio",
     "mock-trading",
     "news-digest",
-    "home"
+    "home",
+    "job-hunt"
   ],
   "sharedServices": [
     "auth",
@@ -29,6 +30,7 @@
     "mock-trading",
     "news-digest",
     "home",
+    "job-hunt",
     "shared-auth",
     "shared-ai"
   ]
