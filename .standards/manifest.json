@@ -1,5 +1,5 @@
 {
-  "centralSha": "37f7a83c41baf21ceb960a16a15f7758ee2b898a",
+  "centralSha": "f50cff511f8017e3021d6576575880c595f3d247",
   "profile": "infra",
   "project": null,
   "files": {
@@ -165,7 +165,7 @@
     },
     "apps.json": {
       "mode": "full",
-      "sha256": "4916e009b8961bcb6952aca410d6082e2436fc5b7e7741b17849005f96ef8387",
+      "sha256": "f079a7c1a6323b3a433464e26acf57cf3cbc2d62320bdfa04480552ee243af5f",
       "source": "scripts/lib/generated.mjs"
     },
     "CLAUDE.md": {

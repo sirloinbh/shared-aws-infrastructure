@@ -16,7 +16,9 @@
   ],
   "sharedServices": [
     "auth",
-    "ai"
+    "ai",
+    "admin",
+    "billing"
   ],
   "secretApps": [
     "workout-memo",
@@ -32,6 +34,8 @@
     "home",
     "job-hunt",
     "shared-auth",
-    "shared-ai"
+    "shared-ai",
+    "shared-security",
+    "shared-billing"
   ]
 }
