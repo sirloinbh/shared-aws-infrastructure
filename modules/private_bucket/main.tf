@@ -1,5 +1,6 @@
 # A private S3 bucket (#80): no public access, objects owned by the bucket owner, SSE-S3
 # encryption, optional versioning, one lifecycle rule, and a policy that denies plain HTTP.
+# An optional object lock keeps every new object from being deleted or overwritten for a number of days (#159).
 # Every bucket in this repo comes from here, so these settings are written once.
 terraform {
   required_providers {
@@ -10,6 +11,8 @@ terraform {
 resource "aws_s3_bucket" "this" {
   bucket = var.name
   tags   = var.tags
+  # Only a bucket made with the lock can have one, and it cannot be switched off. Unset: false, so the existing buckets do not change.
+  object_lock_enabled = var.object_lock_days != null
   lifecycle {
     # Every bucket here holds data that is lost with it (DB dump copies, app files, the
     # Terraform state) or is served from it (the wiki). prevent_destroy cannot come from a
@@ -47,6 +50,20 @@ resource "aws_s3_bucket_versioning" "this" {
   bucket = aws_s3_bucket.this.id
   versioning_configuration {
     status = "Enabled"
+  }
+}
+
+# Governance mode: nobody can delete or shorten a version before the days pass, except an identity that
+# holds s3:BypassGovernanceRetention and asks for it (the server's keys never do). Needs versioning.
+resource "aws_s3_bucket_object_lock_configuration" "this" {
+  count      = var.object_lock_days == null ? 0 : 1
+  bucket     = aws_s3_bucket.this.id
+  depends_on = [aws_s3_bucket_versioning.this]
+  rule {
+    default_retention {
+      mode = "GOVERNANCE"
+      days = var.object_lock_days
+    }
   }
 }
 

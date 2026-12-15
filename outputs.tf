@@ -39,3 +39,7 @@ output "life_journal_photos_user" { value = aws_iam_user.life_journal_photos.nam
 output "study_log_mail_user" { value = aws_iam_user.study_log_mail.name }
 output "study_log_mail_region" { value = var.region }
 output "study_log_mail_identity" { value = aws_sesv2_email_identity.study_log_mail.email_identity }
+# Security events (#159): the bucket for shared-security's EVENTS_S3_BUCKET and the two users whose keys are made in the console.
+output "security_events_bucket" { value = module.security_events.bucket }
+output "security_events_uploader_user" { value = aws_iam_user.security_events_uploader.name }
+output "security_events_reader_user" { value = aws_iam_user.security_events_reader.name }

@@ -35,3 +35,13 @@ variable "policy_statements" {
   type    = any
   default = []
 }
+
+variable "object_lock_days" {
+  description = "Object lock (governance mode): every new object version is kept for this many days and cannot be deleted or overwritten before. Needs versioning. Unset: no lock. It cannot be added to an existing bucket without a new bucket."
+  type        = number
+  default     = null
+  validation {
+    condition     = var.object_lock_days == null || var.versioning
+    error_message = "object_lock_days needs versioning = true."
+  }
+}

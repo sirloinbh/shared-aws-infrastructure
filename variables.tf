@@ -126,3 +126,19 @@ variable "study_log_mail_address" {
     error_message = "Use one email address, for example you@example.com."
   }
 }
+
+# Security events bucket (#159): every exported day is locked for this many days (about 13 months), and
+# the versions expire after the keep days, once the lock is over.
+variable "security_events_lock_days" {
+  type    = number
+  default = 400
+}
+
+variable "security_events_keep_days" {
+  type    = number
+  default = 800
+  validation {
+    condition     = var.security_events_keep_days > var.security_events_lock_days
+    error_message = "security_events_keep_days must be longer than security_events_lock_days."
+  }
+}
