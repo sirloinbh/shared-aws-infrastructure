@@ -198,6 +198,7 @@ FILES_BUCKET="sirloinbh-study-log-files-${ACCOUNT}"
 PHOTOS_BUCKET="sirloinbh-money-ledger-photos-${ACCOUNT}"
 CERT_FILES_BUCKET="sirloinbh-cert-manager-files-${ACCOUNT}"
 LJ_PHOTOS_BUCKET="sirloinbh-life-journal-photos-${ACCOUNT}"
+EVENTS_BUCKET="sirloinbh-security-events-${ACCOUNT}"
 SERVER_USER_BOUNDARY=$(cat <<EOF
 {
   "Version": "2012-10-17",
@@ -207,6 +208,18 @@ SERVER_USER_BOUNDARY=$(cat <<EOF
       "Effect": "Allow",
       "Action": "s3:PutObject",
       "Resource": "arn:aws:s3:::${BACKUP_BUCKET}/*"
+    },
+    {
+      "Sid": "SecurityEventsPutAndRead",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": "arn:aws:s3:::${EVENTS_BUCKET}/events/*"
+    },
+    {
+      "Sid": "SecurityEventsList",
+      "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": "arn:aws:s3:::${EVENTS_BUCKET}"
     },
     {
       "Sid": "CertbotFindZone",
@@ -608,6 +621,12 @@ RECORD_NAMES="ContextKeyName=route53:ChangeResourceRecordSetsNormalizedRecordNam
 RECORD_TYPES="ContextKeyName=route53:ChangeResourceRecordSetsRecordTypes,ContextKeyType=stringList"
 expect_server_user_decision allowed s3:PutObject "arn:aws:s3:::${BACKUP_BUCKET}/x" "can upload a backup"
 expect_server_user_decision denied s3:GetObject "arn:aws:s3:::${BACKUP_BUCKET}/x" "cannot read a backup"
+expect_server_user_decision allowed s3:PutObject "arn:aws:s3:::${EVENTS_BUCKET}/events/x" "can add a security event export"
+expect_server_user_decision denied s3:PutObject "arn:aws:s3:::${EVENTS_BUCKET}/other/x" "cannot write outside events/ in the security events bucket"
+expect_server_user_decision denied s3:DeleteObject "arn:aws:s3:::${EVENTS_BUCKET}/events/x" "cannot delete a security event export"
+expect_server_user_decision denied s3:DeleteObjectVersion "arn:aws:s3:::${EVENTS_BUCKET}/events/x" "cannot delete a version of a security event export"
+expect_server_user_decision denied s3:BypassGovernanceRetention "arn:aws:s3:::${EVENTS_BUCKET}/events/x" "cannot bypass the security events object lock"
+expect_server_user_decision denied s3:PutBucketObjectLockConfiguration "arn:aws:s3:::${EVENTS_BUCKET}" "cannot change the security events object lock"
 expect_server_user_decision allowed route53:ChangeResourceRecordSets "$ZONE_ARN" "can write the certbot TXT record" \
   --context-entries "${RECORD_NAMES},ContextKeyValues=_acme-challenge.${ROOT_DOMAIN}" "${RECORD_TYPES},ContextKeyValues=TXT"
 expect_server_user_decision denied route53:ChangeResourceRecordSets "$ZONE_ARN" "cannot change an app record" \

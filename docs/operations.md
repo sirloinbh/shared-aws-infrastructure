@@ -428,7 +428,7 @@ The keys are long-lived and Terraform does not track them, so their age is check
 - **Interval**: replace every key at least every 90 days, and at once when one may have leaked. Check the ages every 90 days (put it in your calendar).
 - **Age**: this lists each key's status and creation time for the six server users, with the personal profile. The Terraform user may call `iam:ListAccessKeys` on `sirloinbh-apps-*` (and, since #138, create, update and delete their keys):
   ```bash
-  for u in backup-uploader certbot study-log-files study-log-mail uptime-alerts secrets-reader cert-manager-files life-journal-photos; do
+  for u in backup-uploader certbot study-log-files study-log-mail uptime-alerts secrets-reader cert-manager-files life-journal-photos security-events-uploader security-events-reader; do
     echo "== sirloinbh-apps-$u"
     aws iam list-access-keys --user-name "sirloinbh-apps-$u" --profile workout-personal       --query 'AccessKeyMetadata[].{Key:AccessKeyId,Status:Status,Created:CreateDate}' --output table
   done
@@ -590,3 +590,16 @@ life-journal lets the owner attach photos to bucket-list items (life-journal#29,
 - **Order (user steps marked)**: merge; **[User]** run the bootstrap again in CloudShell (section 1-2, step 3), because the server user boundary gained the `LifeJournalPhotos` statements and the check lines; plan and show the user; **[User]** apply only with the user's OK. The plan adds the bucket and its 6 settings, one IAM user and its inline policy, and changes `aws_iam_policy.terraform["terraform-state"]` in place; it must show no replacement or deletion.
 - **After apply (user steps)**: make the access key (`bash scripts/server-key.sh create life-journal-photos /opt/life-journal/.env --profile workout-personal`, section 10, step 1), put `PHOTO_BUCKET` (the `life_journal_photos_bucket` output) and `AWS_REGION=ap-northeast-2` next to it in that file, and recreate the API container with life-journal's deploy. Then add, open and delete a photo in life-journal.
 - **Backup**: the DB dump does not include the photos. Versioning keeps an overwritten or deleted photo for 30 days, as for the other file buckets; no extra copy.
+
+## 19. Security events bucket with object lock (#159)
+
+`security-events.tf` adds the bucket `sirloinbh-security-events-<account ID>` for the daily export of `shared-security` (project-standards#1608, ADR-0033 section 3). It exists so the breach records survive a server compromise.
+
+- **Bucket**: the same rules as the other buckets (private, encrypted, HTTPS only, versioning) plus an **object lock in governance mode**: every new object version cannot be deleted or overwritten for `security_events_lock_days` (400, about 13 months). The server's key never holds `s3:BypassGovernanceRetention`, so even a stolen key cannot erase records. Versions expire after `security_events_keep_days` (800). The lock can only be set when the bucket is made and cannot be turned off; to change the mode or the days of the default retention, edit `object_lock_days` (the days apply to new versions only).
+- **Users** (both carry the server user boundary, which gained `SecurityEventsPutAndRead` and `SecurityEventsList` in `scripts/bootstrap-iam.sh`):
+  - `sirloinbh-apps-security-events-uploader`: only `s3:PutObject` on `events/*` (no get, list, delete, retention or bypass action). Its key goes in `/opt/project-standards/.env`.
+  - `sirloinbh-apps-security-events-reader`: get and list only. Its key goes on the owner's PC for the restore test and must never be put on the server.
+- **Terraform user permission**: `terraform-state` gains the bucket in `AppFileBuckets`. The bucket waits for the policy update (`depends_on`), so one apply does both; if it still fails with AccessDenied because IAM has not spread the new version yet, wait a minute and apply again.
+- **Order (user steps marked)**: merge; **[User]** run the bootstrap again in CloudShell (section 1-2, step 3) so the boundary has the new statements and the check lines pass; plan and show the user (expect 1 bucket with its 7 settings plus the lock configuration, 2 users and 2 inline policies, `0 to change`, `0 to destroy`); **[User]** apply only with the user's OK.
+- **Keys (user steps)**: `bash scripts/server-key.sh create security-events-uploader /opt/project-standards/.env --profile workout-personal` writes `EVENTS_AWS_ACCESS_KEY_ID` and `EVENTS_AWS_SECRET_ACCESS_KEY`; add `EVENTS_S3_BUCKET` (the `security_events_bucket` output) and `EVENTS_S3_REGION=ap-northeast-2` next to them. Make the reader key in the console (IAM, the user, Security credentials) and keep it on the PC. Rotation follows section 10-2 (add both users to its loop).
+- **Check**: after the first export, `aws s3 ls s3://<bucket>/events/ --profile <reader profile>` lists a day, `aws s3api head-object` shows `ObjectLockMode: GOVERNANCE` and a retain-until date, and a `DeleteObject` with the uploader key is denied.

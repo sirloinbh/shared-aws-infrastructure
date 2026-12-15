@@ -22,7 +22,9 @@
         "arn:aws:s3:::sirloinbh-cert-manager-files-*",
         "arn:aws:s3:::sirloinbh-cert-manager-files-*/*",
         "arn:aws:s3:::sirloinbh-life-journal-photos-*",
-        "arn:aws:s3:::sirloinbh-life-journal-photos-*/*"
+        "arn:aws:s3:::sirloinbh-life-journal-photos-*/*",
+        "arn:aws:s3:::sirloinbh-security-events-*",
+        "arn:aws:s3:::sirloinbh-security-events-*/*"
       ]
     }
   ]
