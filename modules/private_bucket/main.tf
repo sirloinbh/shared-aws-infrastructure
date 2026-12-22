@@ -12,7 +12,8 @@ resource "aws_s3_bucket" "this" {
   bucket = var.name
   tags   = var.tags
   # Only a bucket made with the lock can have one, and it cannot be switched off. Unset: false, so the existing buckets do not change.
-  object_lock_enabled = var.object_lock_days != null
+  # An existing bucket gets the lock from the configuration below (object_lock_on_existing), so the value stays unset.
+  object_lock_enabled = var.object_lock_on_existing ? null : var.object_lock_days != null
   lifecycle {
     # Every bucket here holds data that is lost with it (DB dump copies, app files, the
     # Terraform state) or is served from it (the wiki). prevent_destroy cannot come from a
@@ -53,15 +54,15 @@ resource "aws_s3_bucket_versioning" "this" {
   }
 }
 
-# Governance mode: nobody can delete or shorten a version before the days pass, except an identity that
-# holds s3:BypassGovernanceRetention and asks for it (the server's keys never do). Needs versioning.
+# Governance mode (the default): nobody can delete or shorten a version before the days pass, except an identity that
+# holds s3:BypassGovernanceRetention and asks for it (the server's keys never do). Compliance mode allows no one. Needs versioning.
 resource "aws_s3_bucket_object_lock_configuration" "this" {
   count      = var.object_lock_days == null ? 0 : 1
   bucket     = aws_s3_bucket.this.id
   depends_on = [aws_s3_bucket_versioning.this]
   rule {
     default_retention {
-      mode = "GOVERNANCE"
+      mode = var.object_lock_mode
       days = var.object_lock_days
     }
   }
