@@ -10,18 +10,22 @@
 #  - If the static IP changes (it is replaced only by editing main.tf), the next apply updates these
 #    policies; until then the server's keys fail with AccessDenied. See docs/operations.md section 21.
 locals {
-  server_ip_locked_users = {
-    backup_uploader          = aws_iam_user.backup_uploader.name
-    certbot                  = aws_iam_user.certbot.name
-    cert_manager_files       = aws_iam_user.cert_manager_files.name
-    life_journal_photos      = aws_iam_user.life_journal_photos.name
-    money_ledger_photos      = aws_iam_user.money_ledger_photos.name
-    secrets_reader           = aws_iam_user.secrets_reader.name
-    security_events_uploader = aws_iam_user.security_events_uploader.name
-    study_log_files          = aws_iam_user.study_log_files.name
-    study_log_mail           = aws_iam_user.study_log_mail.name
-    uptime_alerts            = aws_iam_user.uptime_alerts.name
-  }
+  server_ip_locked_users = merge(
+    # The per-app SSM readers (secrets-per-app.tf).
+    { for app, user in aws_iam_user.secrets_app : "secrets_app_${app}" => user.name },
+    {
+      backup_uploader          = aws_iam_user.backup_uploader.name
+      certbot                  = aws_iam_user.certbot.name
+      cert_manager_files       = aws_iam_user.cert_manager_files.name
+      life_journal_photos      = aws_iam_user.life_journal_photos.name
+      money_ledger_photos      = aws_iam_user.money_ledger_photos.name
+      secrets_reader           = aws_iam_user.secrets_reader.name
+      security_events_uploader = aws_iam_user.security_events_uploader.name
+      study_log_files          = aws_iam_user.study_log_files.name
+      study_log_mail           = aws_iam_user.study_log_mail.name
+      uptime_alerts            = aws_iam_user.uptime_alerts.name
+    },
+  )
 }
 
 resource "aws_iam_user_policy" "server_ip_only" {
