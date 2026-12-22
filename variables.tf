@@ -142,3 +142,9 @@ variable "security_events_keep_days" {
     error_message = "security_events_keep_days must be longer than security_events_lock_days."
   }
 }
+
+variable "security_alert_emails" {
+  type        = list(string)
+  default     = []
+  description = "Recipients of the security event alerts (#26). Empty means the same recipients as the uptime alerts. Keep them in terraform.tfvars (git-ignored)."
+}
