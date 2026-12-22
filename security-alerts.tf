@@ -78,6 +78,41 @@ locals {
 
   # The trail bucket lives in var.region, so changes to its policy and lifecycle are matched there.
   security_alert_rules_regional = merge(local.trail_tamper_rules, {
+    # GuardDuty (guardduty.tf) and Access Analyzer (access-analyzer.tf) findings, in var.region (#27).
+    "guardduty-finding" = {
+      description = "GuardDuty found something of severity 4 (medium) or higher."
+      pattern = jsonencode({
+        source        = ["aws.guardduty"]
+        "detail-type" = ["GuardDuty Finding"]
+        detail        = { severity = [{ numeric = [">=", 4] }] }
+      })
+      input_paths = {
+        title    = "$.detail.title"
+        type     = "$.detail.type"
+        severity = "$.detail.severity"
+        time     = "$.time"
+        region   = "$.region"
+        id       = "$.detail.id"
+      }
+      message = "<title> (<type>, severity <severity>) at <time> in <region>. Finding ID <id>."
+    }
+    "access-analyzer-finding" = {
+      description = "A resource became reachable from outside the account, or an access finding changed."
+      pattern = jsonencode({
+        source        = ["aws.access-analyzer"]
+        "detail-type" = ["Access Analyzer Finding"]
+        detail        = { status = ["ACTIVE"] }
+      })
+      input_paths = {
+        resource = "$.detail.resource"
+        rtype    = "$.detail.resourceType"
+        public   = "$.detail.isPublic"
+        who      = "$.detail.principal"
+        time     = "$.time"
+        id       = "$.detail.id"
+      }
+      message = "<rtype> <resource> is reachable from outside the account (public: <public>, principal: <who>) at <time>. Finding ID <id>."
+    }
     "trail-bucket-change" = {
       description = "The policy or lifecycle of the audit trail bucket was changed or deleted."
       pattern = jsonencode({

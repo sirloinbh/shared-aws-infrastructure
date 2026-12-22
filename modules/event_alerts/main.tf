@@ -68,7 +68,7 @@ resource "aws_cloudwatch_event_target" "this" {
   rule     = aws_cloudwatch_event_rule.this[each.key].name
   arn      = aws_sns_topic.this.arn
   input_transformer {
-    input_paths = {
+    input_paths = coalesce(each.value.input_paths, {
       event  = "$.detail.eventName"
       type   = "$.detail.userIdentity.type"
       who    = "$.detail.userIdentity.arn"
@@ -76,9 +76,9 @@ resource "aws_cloudwatch_event_target" "this" {
       time   = "$.time"
       region = "$.region"
       id     = "$.detail.eventID"
-    }
+    })
     # The text is the whole mail body. Fields the event lacks come out empty.
-    input_template = "\"${each.key}: <event> by <who> (<type>) from <ip> at <time> in <region>. ${each.value.description} Event ID <id>. First steps: docs/operations.md section 20.\""
+    input_template = "\"${each.key}: ${coalesce(each.value.message, "<event> by <who> (<type>) from <ip> at <time> in <region>. Event ID <id>.")} ${each.value.description} First steps: docs/operations.md section 20.\""
   }
   depends_on = [aws_sns_topic_policy.this]
 }
