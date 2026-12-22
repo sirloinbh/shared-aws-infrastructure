@@ -55,7 +55,7 @@ vars_for() {
   case "$1" in
     backup-uploader) echo "BACKUP_AWS_ACCESS_KEY_ID BACKUP_AWS_SECRET_ACCESS_KEY" ;;
     certbot) echo "CERTBOT_AWS_ACCESS_KEY_ID CERTBOT_AWS_SECRET_ACCESS_KEY" ;;
-    secrets-reader) echo "SECRETS_AWS_ACCESS_KEY_ID SECRETS_AWS_SECRET_ACCESS_KEY" ;;
+    secrets-*) echo "SECRETS_AWS_ACCESS_KEY_ID SECRETS_AWS_SECRET_ACCESS_KEY" ;;
     uptime-alerts) echo "AWS_ALERT_ACCESS_KEY_ID AWS_ALERT_SECRET_ACCESS_KEY" ;;
     study-log-mail) echo "SES_AWS_ACCESS_KEY_ID SES_AWS_SECRET_ACCESS_KEY" ;;
     security-events-uploader) echo "EVENTS_AWS_ACCESS_KEY_ID EVENTS_AWS_SECRET_ACCESS_KEY" ;;

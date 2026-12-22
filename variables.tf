@@ -148,3 +148,13 @@ variable "security_alert_emails" {
   default     = []
   description = "Recipients of the security event alerts (#26). Empty means the same recipients as the uptime alerts. Keep them in terraform.tfvars (git-ignored)."
 }
+
+variable "app_secret_shared_names" {
+  type        = map(list(string))
+  default     = {}
+  description = "Per-app SSM reader (#25): the shared parameter names (/sirloinbh/shared/<name>) an app may read, by registry name. An app that is not listed, or listed empty, may read every shared parameter."
+  validation {
+    condition     = alltrue(flatten([for names in values(var.app_secret_shared_names) : [for n in names : can(regex("^[a-z0-9-]+$", n))]]))
+    error_message = "Shared parameter names use lowercase letters, digits, and hyphens (ADR-0014)."
+  }
+}
