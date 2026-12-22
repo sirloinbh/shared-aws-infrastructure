@@ -384,6 +384,15 @@ BOUNDARY=$(cat <<EOF
       "Resource": ["arn:aws:cloudwatch:*:${ACCOUNT}:alarm:sirloinbh-*", "arn:aws:cloudwatch:*:${ACCOUNT}:alarm:workout-memo-*"]
     },
     {
+      "Sid": "DnssecKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateKey", "kms:PutKeyPolicy", "kms:Describe*", "kms:Get*", "kms:List*", "kms:*TagResource", "kms:*KeyDeletion"
+      ],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
+    },
+    {
       "Sid": "AlertRules",
       "Effect": "Allow",
       "Action": "events:*",
@@ -703,6 +712,12 @@ expect_boundary_decision allowed cloudwatch:DescribeAlarms "*" "can read alarms"
 ALERT_RULE="arn:aws:events:us-east-1:${ACCOUNT}:rule/sirloinbh-security-root-signin"
 expect_boundary_decision allowed guardduty:CreateDetector "*" "can create the GuardDuty detector (#27)"
 expect_boundary_decision allowed access-analyzer:CreateAnalyzer "arn:aws:access-analyzer:${REGION}:${ACCOUNT}:analyzer/sirloinbh-account" "can create the access analyzer"
+expect_boundary_decision allowed kms:CreateKey "*" "can create the DNSSEC key in us-east-1 (#30)" \
+  --context-entries "ContextKeyName=aws:RequestedRegion,ContextKeyValues=us-east-1,ContextKeyType=string"
+expect_boundary_decision denied kms:CreateKey "*" "cannot create a key in another region" \
+  --context-entries "ContextKeyName=aws:RequestedRegion,ContextKeyValues=${REGION},ContextKeyType=string"
+expect_boundary_decision denied kms:Sign "arn:aws:kms:us-east-1:${ACCOUNT}:key/00000000-0000-0000-0000-000000000000" "cannot sign with a KMS key" \
+  --context-entries "ContextKeyName=aws:RequestedRegion,ContextKeyValues=us-east-1,ContextKeyType=string"
 expect_boundary_decision allowed events:PutRule "$ALERT_RULE" "can create a security alert rule (#26)"
 expect_boundary_decision allowed events:PutTargets "$ALERT_RULE" "can set the target of a security alert rule"
 expect_boundary_decision denied events:PutRule "arn:aws:events:us-east-1:${ACCOUNT}:rule/other-rule" "cannot create a rule outside sirloinbh-*"
