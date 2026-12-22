@@ -6,6 +6,14 @@ module "backups" {
   name       = "sirloinbh-db-backups-${data.aws_caller_identity.current.account_id}"
   tags       = local.tags
   depends_on = [terraform_data.account_guard]
+  # Object lock (#28): a dump cannot be deleted or overwritten for the same time it is kept, even with an
+  # admin or Terraform key. COMPLIANCE, not governance: a governance lock can still be broken by whoever holds
+  # s3:BypassGovernanceRetention, which is the leaked admin key this protects against. The cost of that
+  # choice is small: the dumps are tiny and a mistaken upload is gone after offsite_backup_days anyway.
+  # The bucket already exists, so the lock is switched on through the configuration alone.
+  object_lock_days        = var.offsite_backup_days
+  object_lock_mode        = "COMPLIANCE"
+  object_lock_on_existing = true
   lifecycle_rule = {
     id              = "expire-dumps"
     expiration_days = var.offsite_backup_days
