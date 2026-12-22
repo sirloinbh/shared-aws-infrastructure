@@ -373,6 +373,12 @@ BOUNDARY=$(cat <<EOF
       "Resource": ["arn:aws:cloudwatch:*:${ACCOUNT}:alarm:sirloinbh-*", "arn:aws:cloudwatch:*:${ACCOUNT}:alarm:workout-memo-*"]
     },
     {
+      "Sid": "AlertRules",
+      "Effect": "Allow",
+      "Action": "events:*",
+      "Resource": "arn:aws:events:*:${ACCOUNT}:rule/sirloinbh-*"
+    },
+    {
       "Sid": "CostAnomalies",
       "Effect": "Allow",
       "Action": "ce:*",
@@ -686,6 +692,10 @@ expect_boundary_decision denied sns:CreateTopic "arn:aws:sns:${REGION}:${ACCOUNT
 expect_boundary_decision allowed cloudwatch:PutMetricAlarm "$ALERT_ALARM" "can create an alarm"
 expect_boundary_decision denied cloudwatch:PutMetricAlarm "arn:aws:cloudwatch:${REGION}:${ACCOUNT}:alarm:other-alarm" "cannot create an alarm outside sirloinbh-*"
 expect_boundary_decision allowed cloudwatch:DescribeAlarms "*" "can read alarms"
+ALERT_RULE="arn:aws:events:us-east-1:${ACCOUNT}:rule/sirloinbh-security-root-signin"
+expect_boundary_decision allowed events:PutRule "$ALERT_RULE" "can create a security alert rule (#26)"
+expect_boundary_decision allowed events:PutTargets "$ALERT_RULE" "can set the target of a security alert rule"
+expect_boundary_decision denied events:PutRule "arn:aws:events:us-east-1:${ACCOUNT}:rule/other-rule" "cannot create a rule outside sirloinbh-*"
 expect_boundary_decision allowed ce:CreateAnomalyMonitor "*" "can create a cost anomaly monitor"
 expect_boundary_decision allowed ce:CreateAnomalySubscription "*" "can create a cost anomaly subscription"
 expect_boundary_decision allowed ce:DeleteAnomalyMonitor "arn:aws:ce::${ACCOUNT}:anomalymonitor/x" "can delete a cost anomaly monitor"

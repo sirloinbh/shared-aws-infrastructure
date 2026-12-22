@@ -603,3 +603,27 @@ life-journal lets the owner attach photos to bucket-list items (life-journal#29,
 - **Order (user steps marked)**: merge; **[User]** run the bootstrap again in CloudShell (section 1-2, step 3) so the boundary has the new statements and the check lines pass; plan and show the user (expect 1 bucket with its 7 settings plus the lock configuration, 2 users and 2 inline policies, `0 to change`, `0 to destroy`); **[User]** apply only with the user's OK.
 - **Keys (user steps)**: `bash scripts/server-key.sh create security-events-uploader /opt/project-standards/.env --profile workout-personal` writes `EVENTS_AWS_ACCESS_KEY_ID` and `EVENTS_AWS_SECRET_ACCESS_KEY`; add `EVENTS_S3_BUCKET` (the `security_events_bucket` output) and `EVENTS_S3_REGION=ap-northeast-2` next to them. Make the reader key in the console (IAM, the user, Security credentials) and keep it on the PC. Rotation follows section 10-2 (add both users to its loop).
 - **Check**: after the first export, `aws s3 ls s3://<bucket>/events/ --profile <reader profile>` lists a day, `aws s3api head-object` shows `ObjectLockMode: GOVERNANCE` and a retain-until date, and a `DeleteObject` with the uploader key is denied.
+
+## 20. Security event alerts (#26, sirloinbh/shared-security#26)
+
+`security-alerts.tf` emails the owner within minutes when one of the account events below happens. CloudTrail (section 14) records the events; EventBridge rules match them and an SNS topic sends the mail. It adds no cost: EventBridge rules on management events and SNS email are free at this volume.
+
+- **Two regions.** EventBridge reaches an SNS topic only in the same region, so `modules/event_alerts` is called twice, with the same topic name `sirloinbh-security`: in `us-east-1`, where AWS delivers the global events (console sign-in and IAM), and in `ap-northeast-2` (`var.region`), where the trail and its bucket live. Each recipient confirms **two** subscription emails after the first apply, one per region. Until it is confirmed, nothing arrives.
+- **Recipients**: `security_alert_emails` in `terraform.tfvars`; empty means the same as `uptime_alert_emails` (and then `budget_emails`).
+- **The rules** (the rule name is `sirloinbh-security-<key>`; the mail starts with the key):
+
+  | Key | Fires when | Region of the rule | First steps |
+  |---|---|---|---|
+  | `root-signin` | The root user signs in to the console | us-east-1 | If it was not you: reset the root password, rotate the root MFA, then list the recent events (section 14) |
+  | `signin-without-mfa` | A console sign-in succeeded without MFA | us-east-1 | Check who and from which IP; turn MFA on for that user or delete its console password |
+  | `access-key-or-user` | `CreateAccessKey`, `CreateUser`, `CreateLoginProfile` or `UpdateLoginProfile` | us-east-1 | A key made by `scripts/server-key.sh` or a Terraform apply is expected; any other is a leak: deactivate the key at once (section 10-2) |
+  | `iam-policy-change` | Attach, put, create or change of an IAM policy; a permissions boundary removed; a role trust policy changed | us-east-1 | An apply that changes `terraform-*` policies or the bootstrap run is expected; otherwise check what the policy now allows |
+  | `trail-tamper` | `StopLogging`, `DeleteTrail`, `UpdateTrail` or `PutEventSelectors` | both | Start logging again (`aws cloudtrail start-logging --name sirloinbh-audit`), then find who did it in the event history, which keeps 90 days |
+  | `trail-bucket-change` | The trail bucket's policy or lifecycle was changed or deleted | ap-northeast-2 | An apply that changes `cloudtrail.tf` is expected; otherwise check the bucket policy still lets only CloudTrail write |
+
+- **Expected mail**: your own applies and key rotations trigger `access-key-or-user` and `iam-policy-change`. The mail names the user (`who`), the source IP and the time; match them with what you just ran. That is the price of watching the identity that can change IAM, and it makes a change you did not make stand out.
+- **Console sign-in without MFA**: the rule matches `additionalEventData.MFAUsed = No` with a successful result. A failed sign-in does not mail, to avoid noise from bots.
+- **Not covered**: CloudTrail does not deliver some events within minutes (usually 1 to 5, rarely more). Events the trail does not record (S3 object reads, data events) are not alerted; GuardDuty (card #27) covers unusual API use.
+- **Terraform user permissions**: `terraform-guardrails` gains `SecurityAlertTopics` (SNS, any region, only the topic `sirloinbh-security`) and `SecurityAlertRules` (EventBridge, only `sirloinbh-security-*` rules). `terraform-boundary` gains `AlertRules` (`events:*` on `rule/sirloinbh-*`) in `scripts/bootstrap-iam.sh`.
+- **Order (user steps marked)**: merge; **[User]** run the bootstrap again in CloudShell (section 1-2, step 3) so the boundary has `AlertRules` and the new check lines pass; plan and show the user (expect 2 topics, 2 topic policies, 2 email subscriptions per recipient, 7 rules and 7 targets (5 in `us-east-1`, 2 in `ap-northeast-2`), and the in-place update of `terraform-guardrails`; `0 to destroy`); **[User]** apply only with the user's OK, then confirm the two subscription emails.
+- **Test (user step)**: in the console, create a throwaway IAM user with no permissions, create an access key for it, then delete the key and the user. An `access-key-or-user` mail arrives within a few minutes. Do not use a key that a server reads.

@@ -33,6 +33,46 @@
         "arn:aws:s3:::sirloinbh-cloudtrail-logs-*",
         "arn:aws:s3:::sirloinbh-cloudtrail-logs-*/*"
       ]
+    },
+    {
+      "Sid": "SecurityAlertTopics",
+      "Effect": "Allow",
+      "Action": [
+        "sns:CreateTopic",
+        "sns:DeleteTopic",
+        "sns:GetTopicAttributes",
+        "sns:SetTopicAttributes",
+        "sns:ListTagsForResource",
+        "sns:TagResource",
+        "sns:UntagResource",
+        "sns:Subscribe",
+        "sns:Unsubscribe",
+        "sns:ListSubscriptionsByTopic",
+        "sns:GetSubscriptionAttributes",
+        "sns:SetSubscriptionAttributes"
+      ],
+      "Resource": [
+        "arn:aws:sns:*:*:sirloinbh-security",
+        "arn:aws:sns:*:*:sirloinbh-security:*"
+      ]
+    },
+    {
+      "Sid": "SecurityAlertRules",
+      "Effect": "Allow",
+      "Action": [
+        "events:PutRule",
+        "events:DeleteRule",
+        "events:DescribeRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:ListTagsForResource",
+        "events:TagResource",
+        "events:UntagResource",
+        "events:EnableRule",
+        "events:DisableRule"
+      ],
+      "Resource": "arn:aws:events:*:*:rule/sirloinbh-security-*"
     }
   ]
 }
