@@ -149,6 +149,17 @@ GUARD_STATEMENTS=$(cat <<EOF
 EOF
 )
 
+# --- 0b. Service-linked roles for GuardDuty and Access Analyzer (#27) ---------------------------
+# Both services need one account-wide service-linked role. Making it needs iam:CreateServiceLinkedRole,
+# which the Terraform user does not have (the boundary has no room for it), so the administrator makes it here.
+for svc in guardduty.amazonaws.com access-analyzer.amazonaws.com; do
+  if aws iam get-role --role-name "AWSServiceRoleFor$(case "$svc" in guardduty*) echo AmazonGuardDuty ;; *) echo AccessAnalyzer ;; esac)" >/dev/null 2>&1; then
+    say "service-linked role for $svc already exists"
+  else
+    aws iam create-service-linked-role --aws-service-name "$svc" >/dev/null && say "service-linked role for $svc created"
+  fi
+done
+
 # --- 1. The role boundary ---------------------------------------------------------------------
 # What the wiki deploy role needs (wiki.tf, aws_iam_role_policy.wiki_deploy), and nothing else. A role
 # that carries it can do no more, whatever inline policy or trust policy Terraform gives it.
@@ -345,7 +356,7 @@ BOUNDARY=$(cat <<EOF
     {
       "Sid": "Services",
       "Effect": "Allow",
-      "Action": ["lightsail:*", "route53:*", "budgets:*", "cloudfront:*", "acm:*"],
+      "Action": ["lightsail:*", "route53:*", "budgets:*", "cloudfront:*", "acm:*", "guardduty:*", "access-analyzer:*"],
       "Resource": "*"
     },
     {
@@ -693,6 +704,8 @@ expect_boundary_decision allowed cloudwatch:PutMetricAlarm "$ALERT_ALARM" "can c
 expect_boundary_decision denied cloudwatch:PutMetricAlarm "arn:aws:cloudwatch:${REGION}:${ACCOUNT}:alarm:other-alarm" "cannot create an alarm outside sirloinbh-*"
 expect_boundary_decision allowed cloudwatch:DescribeAlarms "*" "can read alarms"
 ALERT_RULE="arn:aws:events:us-east-1:${ACCOUNT}:rule/sirloinbh-security-root-signin"
+expect_boundary_decision allowed guardduty:CreateDetector "*" "can create the GuardDuty detector (#27)"
+expect_boundary_decision allowed access-analyzer:CreateAnalyzer "arn:aws:access-analyzer:${REGION}:${ACCOUNT}:analyzer/sirloinbh-account" "can create the access analyzer"
 expect_boundary_decision allowed events:PutRule "$ALERT_RULE" "can create a security alert rule (#26)"
 expect_boundary_decision allowed events:PutTargets "$ALERT_RULE" "can set the target of a security alert rule"
 expect_boundary_decision denied events:PutRule "arn:aws:events:us-east-1:${ACCOUNT}:rule/other-rule" "cannot create a rule outside sirloinbh-*"

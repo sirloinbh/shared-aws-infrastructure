@@ -9,10 +9,16 @@ variable "emails" {
 }
 
 variable "rules" {
-  description = "Rules by key: a description and an EventBridge event pattern (JSON string)."
+  description = <<-EOT
+    Rules by key: a description and an EventBridge event pattern (JSON string). By default the mail
+    describes a CloudTrail event (event name, user, source IP). A rule for another kind of event
+    gives its own input_paths (name => JSON path) and message (a sentence that uses <name> placeholders).
+  EOT
   type = map(object({
     description = string
     pattern     = string
+    input_paths = optional(map(string))
+    message     = optional(string)
   }))
 }
 
