@@ -399,10 +399,7 @@ BOUNDARY=$(cat <<EOF
       "Sid": "MailIdentities",
       "Effect": "Allow",
       "Action": [
-        "ses:CreateEmailIdentity", "ses:DeleteEmailIdentity", "ses:GetEmailIdentity",
-        "ses:PutEmailIdentityDkimAttributes", "ses:PutEmailIdentityDkimSigningAttributes",
-        "ses:PutEmailIdentityFeedbackAttributes", "ses:PutEmailIdentityMailFromAttributes",
-        "ses:PutEmailIdentityConfigurationSetAttributes",
+        "ses:*EmailIdentity", "ses:PutEmailIdentity*",
         "ses:ListTagsForResource", "ses:TagResource", "ses:UntagResource"
       ],
       "Resource": "arn:aws:ses:*:${ACCOUNT}:identity/*"
