@@ -413,7 +413,7 @@ study-log sends one review reminder a day through AWS SES (sirloinbh/study-log#3
 
 ### 10-1. Server user boundary (#88)
 
-All server users (six since #120) carry the permissions boundary `terraform-server-user-boundary` (`permissions_boundary` on each `aws_iam_user`), which the bootstrap makes (section 1-2, step 3). The server keys are long-lived, so whatever inline policy Terraform writes, a key can do no more than the table above. The Terraform user cannot create a `sirloinbh-apps-*` user or write its inline policy without that boundary, and cannot remove it.
+All server users carry the permissions boundary `terraform-server-user-boundary` (`permissions_boundary` on each `aws_iam_user`), which the bootstrap makes (section 1-2, step 3). The server keys are long-lived, so whatever inline policy Terraform writes, a key can do no more than the table above. The Terraform user cannot create a `sirloinbh-apps-*` user or write its inline policy without that boundary, and cannot remove it.
 
 - **Order**: merge the PR, run the bootstrap again (section 1-2, step 3) so `terraform-server-user-boundary` exists and `terraform-boundary` and `terraform-iam-self` have the new rules, then plan and apply. Before the bootstrap, the apply fails with AccessDenied.
 - **The plan** shows, for this change, four in-place updates and nothing else: `aws_iam_user.backup_uploader`, `.certbot`, `.secrets_reader`, and `.study_log_files` (adds `permissions_boundary`), `0 to add, 4 to change, 0 to destroy`. The access keys and inline policies stay as they are. If an update still fails with AccessDenied because IAM has not spread the new policy versions yet, wait a minute and apply again.
@@ -426,14 +426,17 @@ All server users (six since #120) carry the permissions boundary `terraform-serv
 The keys are long-lived and Terraform does not track them, so their age is checked by hand.
 
 - **Interval**: replace every key at least every 90 days, and at once when one may have leaked. Check the ages every 90 days (put it in your calendar).
-- **Age**: this lists each key's status and creation time for the six server users, with the personal profile. The Terraform user may call `iam:ListAccessKeys` on `sirloinbh-apps-*` (and, since #138, create, update and delete their keys):
+- **Age**: this lists each key's status and creation time for every server user (the fixed ones, `money-ledger-photos`, and the per-app readers `secrets-<name>` of section 22, whose names come from `secretApps` in `apps.json`), with the personal profile. The Terraform user may call `iam:ListAccessKeys` on `sirloinbh-apps-*` (and, since #138, create, update and delete their keys):
   ```bash
-  for u in backup-uploader certbot study-log-files study-log-mail uptime-alerts secrets-reader cert-manager-files life-journal-photos security-events-uploader security-events-reader; do
+  # The per-app readers are listed from apps.json, so a new app is covered without editing this loop (#176).
+  secrets=$(sed -n '/"secretApps"/,/]/p' apps.json | grep -o '"[a-z-]*"' | tr -d '"' | grep -vx secretApps | sed 's/^/secrets-/')
+  for u in backup-uploader certbot study-log-files study-log-mail uptime-alerts secrets-reader cert-manager-files life-journal-photos money-ledger-photos security-events-uploader security-events-reader $secrets; do
     echo "== sirloinbh-apps-$u"
-    aws iam list-access-keys --user-name "sirloinbh-apps-$u" --profile workout-personal       --query 'AccessKeyMetadata[].{Key:AccessKeyId,Status:Status,Created:CreateDate}' --output table
+    aws iam list-access-keys --user-name "sirloinbh-apps-$u" --profile workout-personal \
+      --query 'AccessKeyMetadata[].{Key:AccessKeyId,Status:Status,Created:CreateDate}' --output table
   done
   ```
-  A key past 90 days (compare `Created` with today) must be rotated. To see when a key was last used, run `aws iam get-access-key-last-used --access-key-id <key ID>`. That action is not in the Terraform user's boundary (it is read only; allowing it means a change to `scripts/bootstrap-iam.sh`), so run it with an admin identity or read "Last used" in the console (IAM → Users → the user → Security credentials). A key that was never used or not used for a long time can be deleted without a replacement, after you check which app reads it.
+  Run it from this repo's root. When a user is added in a `.tf` file, add it to the fixed names too (keep this list equal to `aws_iam_user` names starting with `sirloinbh-apps-`). A key past 90 days (compare `Created` with today) must be rotated. To see when a key was last used, run `aws iam get-access-key-last-used --access-key-id <key ID>`. That action is not in the Terraform user's boundary (it is read only; allowing it means a change to `scripts/bootstrap-iam.sh`), so run it with an admin identity or read "Last used" in the console (IAM → Users → the user → Security credentials). A key that was never used or not used for a long time can be deleted without a replacement, after you check which app reads it.
 - **Steps** (one user at a time; a user holds at most two keys, and the script refuses a user that already has two):
   1. Make the second key and write it into the server file: `bash scripts/server-key.sh rotate <user suffix> <server .env path> --profile workout-personal`, for example `rotate certbot /opt/project-standards/.env` or `rotate study-log-files /opt/study-log/.env`. The old key stays Active so the running app keeps working. (`--deactivate-old` deactivates it in the same run; use it only when you recreate the app right away.)
   2. Recreate the app container that reads that file with the app's own deploy script, so it starts with the new key.
