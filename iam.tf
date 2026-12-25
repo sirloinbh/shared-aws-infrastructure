@@ -31,6 +31,14 @@ locals {
   terraform_server_user_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/terraform-server-user-boundary"
 }
 
+# The Sid of every statement in each policy document, to catch a repeated Sid at plan time (#172).
+locals {
+  terraform_policy_sids = {
+    for name in local.terraform_policies :
+    name => flatten(regexall("\"Sid\"\\s*:\\s*\"([^\"]+)\"", file("${path.module}/iam-policies/${name}.json")))
+  }
+}
+
 resource "aws_iam_policy" "terraform" {
   for_each = local.terraform_policies
   name     = each.key
@@ -38,6 +46,12 @@ resource "aws_iam_policy" "terraform" {
   # A description typed in the console would otherwise force a replacement on import.
   lifecycle {
     ignore_changes = [description]
+    # IAM rejects a policy document whose Sids repeat, and `file()` hides that from validate and fmt, so
+    # the failure would come at apply and leave a half-applied change (#172). Plan stops here instead.
+    precondition {
+      condition     = length(local.terraform_policy_sids[each.key]) == length(distinct(local.terraform_policy_sids[each.key]))
+      error_message = "iam-policies/${each.key}.json repeats a statement Sid; IAM requires each Sid to be unique within one policy (#172)."
+    }
   }
 }
 
