@@ -153,10 +153,15 @@ EOF
 # Both services need one account-wide service-linked role. Making it needs iam:CreateServiceLinkedRole,
 # which the Terraform user does not have (the boundary has no room for it), so the administrator makes it here.
 for svc in guardduty.amazonaws.com access-analyzer.amazonaws.com; do
-  if aws iam get-role --role-name "AWSServiceRoleFor$(case "$svc" in guardduty*) echo AmazonGuardDuty ;; *) echo AccessAnalyzer ;; esac)" >/dev/null 2>&1; then
+  case "$svc" in guardduty*) slr=AWSServiceRoleForAmazonGuardDuty ;; *) slr=AWSServiceRoleForAccessAnalyzer ;; esac
+  # Only "no such role" leads to the create call; any other error (permission, throttling) stops here (#175).
+  if err=$(aws iam get-role --role-name "$slr" 2>&1 >/dev/null); then
     say "service-linked role for $svc already exists"
+  elif [[ "$err" == *NoSuchEntity* ]]; then
+    aws iam create-service-linked-role --aws-service-name "$svc" >/dev/null || fail "creating the service-linked role for $svc"
+    say "service-linked role for $svc created"
   else
-    aws iam create-service-linked-role --aws-service-name "$svc" >/dev/null && say "service-linked role for $svc created"
+    fail "checking the service-linked role for $svc: $err"
   fi
 done
 
