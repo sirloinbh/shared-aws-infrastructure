@@ -702,3 +702,15 @@ life-journal lets the owner attach photos to bucket-list items (life-journal#29,
 - **Decision for when the route returns**: do not narrow `cidrs` of the port by guessing addresses; a wrong list silently stops the bot, and Kakao says addresses change. Use a **shared secret check** in the reverse proxy instead: the skill's header (OpenBuilder lets you add a custom header to the skill call) must carry a long random value kept in SSM (`/sirloinbh/mock-trading/kakao-skill-secret`), and the proxy answers `403` for `POST /kakao/skill` without it. That also covers the case where the route goes through CloudFront on 443 instead of a separate port (then the port question disappears). The proxy change belongs in `sirloinbh/project-standards` (`scripts/lib/proxy.mjs`, owned by another lane); the secret is made by the owner.
 - **If a range is published later**: narrow only the Kakao port's `cidrs` to it and keep the header check as a second layer; leave 22 and 80 on `allowed_cidrs`.
 - **Check**: the route answers `403` to a request without the secret header and the Kakao skill still works with it.
+
+## 27. Root and console sign-in check (sirloinbh/shared-security#23)
+
+Terraform cannot set or check root MFA, so the owner checks it by hand in the console. No setting was changed through this repo.
+
+| Date | What was checked | Result | How it was confirmed |
+|---|---|---|---|
+| 2026-12-26 | Root user | MFA is on, no active access keys, 0 IAM security recommendations | The owner's screenshot of the IAM dashboard |
+| 2026-12-26 | IAM users | Console access is disabled for every user, so none needs console MFA | The owner's report; not checked with the CLI |
+
+- **CLI check not run**: the local profile is denied `iam:GetAccountSummary`. With an administrator identity, `aws iam get-account-summary` should show `AccountMFAEnabled: 1` and `AccountAccessKeysPresent: 0`, the same two facts as the screenshot.
+- **To check again (user step)**: console → IAM → Dashboard → Security recommendations, then IAM → Users → the "Console access" column. If a user needs console access later, turn on MFA for it at the same time. Add a row to the table with the date.
