@@ -157,4 +157,9 @@ variable "app_secret_shared_names" {
     condition     = alltrue(flatten([for names in values(var.app_secret_shared_names) : [for n in names : can(regex("^[a-z0-9-]+$", n))]]))
     error_message = "Shared parameter names use lowercase letters, digits, and hyphens (ADR-0014)."
   }
+  # A misspelled app name matches no user and would silently leave that app on every shared parameter (#173).
+  validation {
+    condition     = alltrue([for k in keys(var.app_secret_shared_names) : contains(local.registry.secretApps, k)])
+    error_message = "Every key of app_secret_shared_names must be a registry name in apps.json secretApps (a misspelled name would be ignored and leave that app with every shared parameter)."
+  }
 }
