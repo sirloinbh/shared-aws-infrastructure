@@ -73,42 +73,6 @@
           "aws:RequestedRegion": "us-east-1"
         }
       }
-    },
-    {
-      "Sid": "Dnssec",
-      "Effect": "Allow",
-      "Action": [
-        "route53:CreateKeySigningKey",
-        "route53:DeleteKeySigningKey",
-        "route53:ActivateKeySigningKey",
-        "route53:DeactivateKeySigningKey",
-        "route53:EnableHostedZoneDNSSEC",
-        "route53:DisableHostedZoneDNSSEC",
-        "route53:GetDNSSEC"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "DnssecKey",
-      "Effect": "Allow",
-      "Action": [
-        "kms:CreateKey",
-        "kms:DescribeKey",
-        "kms:GetKeyPolicy",
-        "kms:PutKeyPolicy",
-        "kms:GetKeyRotationStatus",
-        "kms:ListResourceTags",
-        "kms:TagResource",
-        "kms:UntagResource",
-        "kms:ScheduleKeyDeletion",
-        "kms:CancelKeyDeletion"
-      ],
-      "Resource": "*",
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestedRegion": "us-east-1"
-        }
-      }
     }
   ]
 }
