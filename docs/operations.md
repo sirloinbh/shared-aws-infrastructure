@@ -320,7 +320,7 @@ Add or remove entries in `allowed_cidrs` in `terraform.tfvars`, then run plan an
 `aws_route53_record.caa` (`dns.tf`) puts a CAA record at the zone apex: `0 issue "letsencrypt.org"`. Only this authority, which the server's certbot uses, may issue certificates for the domain and its subdomains. With no `issuewild` entry, the `issue` entry also covers the wildcard certificate.
 
 - **Plan**: adds only this record (`1 to add`). No `-/+`.
-- **Check after apply**: `nslookup -type=CAA <root_domain>` shows both entries. Then confirm the next certbot renewal (`cert.sh` dry run, project-standards `docs/server-proxy.md`) and ACM renewal still work.
+- **Check after apply**: `nslookup -type=CAA <root_domain>` shows this one entry. Then confirm the next certbot renewal (`cert.sh` dry run, project-standards `docs/server-proxy.md`) still works.
 - **Another authority later**: add one more `0 issue "<ca-domain>"` string to `records` in `dns.tf` and apply, before requesting a certificate from it. If a renewal fails with a CAA error, this record is the first thing to check.
 
 ## 8. Alarms (optional)
