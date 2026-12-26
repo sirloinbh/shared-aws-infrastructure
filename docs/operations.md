@@ -20,7 +20,6 @@ Run every command in this repo's folder. The profile name in the examples is `wo
 | Terraform state (#63) | S3 `sirloinbh-terraform-state-<account ID>`, the state of this repo and its lock file; earlier versions kept 90 days (the newest 20 always) | under $0.01 (a few hundred KB, a few hundred requests a month) |
 | Reading the app keys (#8, #27) | SSM Parameter Store standard parameters, an IAM user | $0 |
 | App subdomains (#33) | Route 53 A records `<app>.daysofme.com` in the zone the domain registration created. The domain and the zone are billed yearly (project-standards `docs/costs.md`) | about $0.50 for the zone, queries under $0.01 |
-| Study notes wiki (develop-skill#30) | S3 `sirloinbh-wiki-site-<account ID>` (about 25 MB) behind CloudFront at `wiki.daysofme.com`, with a public certificate | under $0.1: CloudFront's free allowance (1 TB and 10 million requests a month) covers one reader, the certificate is free, S3 storage and about 5,000 uploads per deploy cost a few cents |
 | Audit trail (#102) | CloudTrail trail `sirloinbh-audit`, management events only, in S3 `sirloinbh-cloudtrail-logs-<account ID>`, logs kept 365 days (section 14) | $0 for the first management-event trail; S3 storage under $0.1 a month for one person's account ($0.025/GB-month, a few MB of logs a month) |
 | Logs | Docker json-file, 10MB x 3 rotation per container | $0 |
 | AWS Budgets | `monthly_budget_usd`, default $20. Email at 50% and 80% of actual spend and 100% of forecasted spend | Free (a budget used only for alerts) |
@@ -140,7 +139,6 @@ Copy `terraform.tfvars.example` to `terraform.tfvars` and fill in the values. Th
 - `expected_account_id`: the plan fails if the credentials belong to another account.
 - `allowed_cidrs`: for example `["1.2.3.4/32"]`. Check your current public IP at `https://checkip.amazonaws.com`. If the server already exists, look at the current rules (`aws lightsail get-instance-port-states`) and match them.
 - `budget_emails`
-- `wiki_auth_sha256`: the password hash of the study notes wiki (section 12)
 
 Copy `state.tfbackend.example` to `state.tfbackend` (also excluded from git) and fill in `bucket` (the `state_bucket` output, `sirloinbh-terraform-state-<account ID>`) and `profile` (the same as `aws_profile`). `terraform init` reads it to find the remote state (section 3).
 
@@ -250,10 +248,7 @@ aws lightsail get-instance-port-states @p --instance-name sirloinbh-apps --outpu
 | `module.life_journal_photos` (#145, the bucket and its 6 settings, as above) | Possible (bucket name) | import. Do not create it anew, because deleting the bucket also deletes the photos |
 | `module.terraform_state` (the bucket and its 6 settings: public access block, ownership, encryption, `versioning[0]`, lifecycle, policy) | Possible (bucket name) | import. Do not create it anew; it has `prevent_destroy` and holds every earlier state |
 | `aws_iam_user.*`, `aws_iam_user_policy.*` | Possible (user name, `user:policy name`) | import |
-| `module.wiki` (the bucket and its 5 settings; no versioning) | Possible (bucket name) | import, or delete the bucket and let apply create it; the next deploy uploads the site again |
-| `aws_cloudfront_distribution.wiki`, `aws_cloudfront_origin_access_control.wiki`, `aws_cloudfront_function.wiki` | Possible (distribution ID, access control ID, function name) | import. A new distribution would get another address, so the DNS records would change |
-| `aws_acm_certificate.wiki`, `aws_route53_record.wiki*` | Possible (certificate ARN in us-east-1; `zone ID_name_type`) | import. `aws_acm_certificate_validation.wiki` cannot be imported; apply creates it without changing AWS |
-| `aws_iam_openid_connect_provider.github`, `aws_iam_role.wiki_deploy`, `aws_iam_role_policy.wiki_deploy` | Possible (provider ARN, role name, `role:policy name`) | import |
+| `aws_route53_record.wiki["A"]` | Possible (`zone ID_name_type`) | import |
 | `aws_iam_policy.terraform[*]`, `aws_iam_user_policy_attachment.terraform[*]` (#79) | Possible (policy ARN, `user/policy ARN`) | The `import` blocks in `iam.tf` adopt them on the next plan. `terraform-boundary`, `terraform-iam-self`, `terraform-role-boundary`, and `terraform-server-user-boundary` are not in the state; they stay as the bootstrap (section 1-2, step 3) made them |
 
 ### 4-3. Procedure
@@ -322,10 +317,10 @@ Add or remove entries in `allowed_cidrs` in `terraform.tfvars`, then run plan an
 
 ### 7-1. CAA record (#103)
 
-`aws_route53_record.caa` (`dns.tf`) puts a CAA record at the zone apex: `0 issue "letsencrypt.org"` and `0 issue "amazon.com"`. Only these two authorities may issue certificates for the domain and its subdomains. Let's Encrypt is the server's certbot (wildcard certificate), and Amazon is the ACM certificate of the wiki (section 12). With no `issuewild` entry, the `issue` entries also cover the wildcard certificate.
+`aws_route53_record.caa` (`dns.tf`) puts a CAA record at the zone apex: `0 issue "letsencrypt.org"`. Only this authority, which the server's certbot uses, may issue certificates for the domain and its subdomains. With no `issuewild` entry, the `issue` entry also covers the wildcard certificate.
 
 - **Plan**: adds only this record (`1 to add`). No `-/+`.
-- **Check after apply**: `nslookup -type=CAA <root_domain>` shows both entries. Then confirm the next certbot renewal (`cert.sh` dry run, project-standards `docs/server-proxy.md`) and ACM renewal still work.
+- **Check after apply**: `nslookup -type=CAA <root_domain>` shows this one entry. Then confirm the next certbot renewal (`cert.sh` dry run, project-standards `docs/server-proxy.md`) still works.
 - **Another authority later**: add one more `0 issue "<ca-domain>"` string to `records` in `dns.tf` and apply, before requesting a certificate from it. If a renewal fails with a CAA error, this record is the first thing to check.
 
 ## 8. Alarms (optional)
@@ -466,77 +461,29 @@ Lightsail cannot change a running instance's plan. Changing `bundle_id` alone ma
    `aws_lightsail_instance_public_ports` cannot be imported, so apply adds it again with the same rules.
 8. After about a week without problems, delete the stopped old instance and the manual snapshot (`aws lightsail delete-instance`, `delete-instance-snapshot`). The old instance's automatic snapshots stay until deleted and cost money.
 
-## 12. Study notes wiki (develop-skill#30)
+## 12. Study notes wiki (develop-skill#103)
 
-`wiki.tf` hosts the static wiki that `sirloinbh/develop-skill` builds from its notes: a private S3 bucket, a CloudFront distribution at `https://wiki.daysofme.com/`, and a CloudFront function that asks for one user name and password. The decision and its reasons are in develop-skill `docs/wiki-site.md`. The notes repository uploads the site itself; this repo only owns the AWS resources.
+The wiki runs on the app server behind the shared sign-in; `wiki.tf` holds only its DNS record. How it is built, deployed and rolled back is in develop-skill `docs/wiki-site.md`.
 
-### 12-1. First apply
+Until #184 the wiki was a CloudFront site with one shared password (`wiki_auth_sha256`), an S3 bucket and an upload role for GitHub Actions. To remove them:
 
-1. The Terraform user needs the `terraform-wiki-site` policy (section 1-2, step 4). Since #79 `iam.tf` manages it.
-2. Choose a user name and a password, and compute the hash that the function compares. Run this in PowerShell on your PC; it asks for the password without showing it and prints only the hash.
+1. The new wiki works on `https://wiki.daysofme.com/`, and develop-skill no longer uploads to S3.
+2. Empty the old bucket, or its deletion fails. Every file in it is built from the notes and is in the new wiki too. The first `aws s3 ls` shows the number of files and their size; the bucket has no versioning, so `rm` is final:
    ```powershell
-   $user = "<user name>"
-   $pass = Read-Host "Wiki password" -AsSecureString
-   $plain = [Net.NetworkCredential]::new("", $pass).Password
-   $header = "Basic " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${user}:$plain"))
-   -join ([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($header)) | ForEach-Object { $_.ToString("x2") })
+   $bucket = "s3://sirloinbh-wiki-site-$(aws sts get-caller-identity --profile workout-personal --query Account --output text)"
+   aws s3 ls $bucket --recursive --summarize --profile workout-personal | Select-Object -Last 2
+   aws s3 rm $bucket --recursive --only-show-errors --profile workout-personal
    ```
-   Put the printed value in `terraform.tfvars` as `wiki_auth_sha256 = "<64 characters>"`. Do not write the password anywhere; keep it in your password manager.
-3. Plan and apply as in section 2. The first plan adds 17 resources and changes or destroys none (more if earlier changes such as the server IP parameter of #69 or the state bucket of #63 are not applied yet). The certificate validation and the distribution take 5 to 15 minutes.
-   - If the plan fails because the OIDC provider `token.actions.githubusercontent.com` already exists in the account, import it instead: `terraform import aws_iam_openid_connect_provider.github arn:aws:iam::<account ID>:oidc-provider/token.actions.githubusercontent.com`.
-4. Give the outputs to the notes repository as repository variables (they are not secrets; the role can be assumed only by that repository's `main` branch workflow). In the develop-skill folder, with the personal GitHub account:
+3. Plan and apply only these resources, because `main` also holds other changes that are not applied yet. The filter keeps the resource names and the summary: the full plan also prints the code of the deleted function, which contains the password hash. Removing a CloudFront distribution takes 5 to 15 minutes.
    ```powershell
-   gh variable set WIKI_DEPLOY_ROLE_ARN --repo sirloinbh/develop-skill --body (terraform -chdir=<this folder> output -raw wiki_deploy_role_arn)
-   gh variable set WIKI_BUCKET --repo sirloinbh/develop-skill --body (terraform -chdir=<this folder> output -raw wiki_bucket)
-   gh variable set WIKI_DISTRIBUTION_ID --repo sirloinbh/develop-skill --body (terraform -chdir=<this folder> output -raw wiki_distribution_id)
+   $wiki = "aws_route53_record.wiki", "aws_route53_record.caa", "aws_route53_record.wiki_cert", "aws_acm_certificate.wiki", "aws_acm_certificate_validation.wiki", "aws_cloudfront_distribution.wiki", "aws_cloudfront_function.wiki", "aws_cloudfront_origin_access_control.wiki", "aws_iam_openid_connect_provider.github", "aws_iam_role.wiki_deploy", "aws_iam_role_policy.wiki_deploy", "module.wiki"
+   terraform plan -no-color ($wiki | ForEach-Object { "-target=$_" }) "-out=wiki-retire.tfplan" | Select-String "will be|must be|^Plan:"
+   terraform apply wiki-retire.tfplan
+   Remove-Item wiki-retire.tfplan
    ```
-5. Run the `wiki` workflow of develop-skill once (Actions → wiki → Run workflow), then open `https://wiki.daysofme.com/` on the phone and enter the user name and password. The browser remembers them.
-
-### 12-2. Operations
-
-- **Change the password**: compute a new hash (step 2), replace `wiki_auth_sha256`, plan, and apply. Only the function changes (`0 to add, 1 to change`), and the new password works within about a minute.
-- **How it stays private**: the function runs before the cache on every request, so a cached page is never served without the password. The bucket blocks public access and lets only this distribution read it.
-- **Limits**: basic authentication has no lockout, so use a long random password. The hash is in the function code and in the state; someone who can read them can test password guesses offline.
-- **A page shows old content**: the deploy workflow clears the CloudFront cache at the end. To do it by hand: `aws cloudfront create-invalidation --profile workout-personal --distribution-id <wiki_distribution_id> --paths "/*"`.
-- **Teardown**: the bucket has `prevent_destroy` like every bucket here (section 9), and `terraform destroy` also fails while the bucket has files. Empty it first: `aws s3 rm s3://<wiki_bucket> --recursive --profile workout-personal`.
-
-### 12-3. Deploy role trust: the immutable OIDC subject (#82)
-
-The first `wiki` run failed with "Not authorized to perform sts:AssumeRoleWithWebIdentity". develop-skill uses GitHub's immutable OIDC subject, so the token's `sub` claim names the owner and the repository by name **and ID**: `repo:sirloinbh@129952654/develop-skill@1442840255:ref:refs/heads/main`. The trust policy compared it with the name-only form `repo:sirloinbh/develop-skill:ref:refs/heads/main`, which never matched.
-
-- The trust policy now requires `<wiki_oidc_subject_prefix>:ref:refs/heads/main` (and `aud = sts.amazonaws.com`). The default of `wiki_oidc_subject_prefix` is the prefix above; the IDs are public, not secrets.
-- Why IDs: a repository that is renamed, or deleted and re-created with the same name, gets a new ID, so it cannot assume the role.
-- Read the prefix of a repository with the personal GitHub account. Use `sub_claim_prefix` when `use_immutable_subject` is `true`:
-  ```powershell
-  gh api repos/sirloinbh/develop-skill/actions/oidc/customization/sub
-  # {"use_default":true,"use_immutable_subject":true,"sub_claim_prefix":"repo:sirloinbh@129952654/develop-skill@1442840255"}
-  ```
-- If the notes move to another repository, set `wiki_oidc_subject_prefix` in `terraform.tfvars` to that repository's prefix. The variable accepts only the immutable form `repo:<owner>@<owner ID>/<repo>@<repo ID>`.
-- Applying the change: `plan` must show only `aws_iam_role.wiki_deploy` updated in place (`0 to add, 1 to change, 0 to destroy`). After the apply, re-run the `wiki` workflow (12-1 step 5).
-
-### 12-4. Deploy role boundary (#85)
-
-The deploy role carries the permissions boundary `terraform-role-boundary` (`permissions_boundary` in `wiki.tf`), which the bootstrap makes (section 1-2, step 3). Whatever inline policy or trust policy Terraform writes, the role can only list, read, upload, and delete files in the `sirloinbh-wiki-site-*` buckets and clear a CloudFront cache. The Terraform user cannot create a `sirloinbh-wiki-*` role or write its policy without that boundary, and cannot remove it.
-
-- **Order**: merge the PR, run the bootstrap again (section 1-2, step 3) so `terraform-role-boundary` exists and `terraform-boundary` has the new rules, then plan and apply. Before the bootstrap, the apply fails with AccessDenied.
-- **The plan** shows, for this change, two in-place updates and nothing else: `aws_iam_policy.terraform["terraform-wiki-site"]` (adds `iam:PutRolePermissionsBoundary`) and `aws_iam_role.wiki_deploy` (adds `permissions_boundary`), `0 to add, 2 to change, 0 to destroy`. The role waits for the policy. If the role update still fails with AccessDenied because IAM has not spread the new policy version yet, wait a minute and apply again.
-- **After the apply**, re-run the `wiki` workflow (12-1 step 5); it must upload and clear the cache as before.
-- **A new permission for the deploy role** needs it in both places: the inline policy in `wiki.tf` and `terraform-role-boundary` in `scripts/bootstrap-iam.sh` (then the bootstrap again).
-
-### 12-5. Moving the wiki to the app server (#183, #184)
-
-Since 2026-12-26 the owner wants the wiki behind the shared sign-in, so it moves to the app server (sirloinbh/develop-skill#103, its `docs/wiki-site.md`). It takes two applies, so the CloudFront wiki is the way back until the new one is checked.
-
-1. **Before the first apply**, the new wiki must answer on the server. From the PC: `curl.exe -sI --resolve wiki.daysofme.com:443:<app_public_ip> https://wiki.daysofme.com/` shows `302` and a `location` that starts with `https://auth.daysofme.com/sign-in`.
-2. **First apply (#183):** the A record points at the server and the AAAA record is deleted. Limit the plan to this record, because `main` also holds other changes that are not applied yet (DNSSEC, GuardDuty and others):
-   ```powershell
-   terraform plan "-target=aws_route53_record.wiki" "-out=wiki-dns.tfplan"
-   terraform apply wiki-dns.tfplan
-   ```
-   The plan must say `0 to add, 1 to change, 1 to destroy`: `aws_route53_record.wiki["A"]` updated in place and `aws_route53_record.wiki["AAAA"]` destroyed. CloudFront, the bucket and the password stay.
-3. **Check** after about two minutes: `https://wiki.daysofme.com/` leads to the sign-in page, and the wiki opens after it.
-4. **Way back:** revert the pull request of #183, then plan and apply with the same `-target`. The plan changes the A record back to CloudFront and adds the AAAA record. The old wiki asks for its password again; its pages are up to date, because develop-skill keeps uploading them until #184.
-5. **Second apply (#184):** only after the check. It removes CloudFront and the password hash, so step 4 no longer works afterwards.
+   The plan must say `0 to add, 2 to change, 15 to destroy`: the CAA record and the TTL of the wiki record change, and only wiki resources are destroyed. The plan file contains the hash too, so the last line deletes it.
+4. Delete the `wiki_auth_sha256` line from `terraform.tfvars`.
+5. After that apply, the policy `terraform-wiki-site` and the wiki parts of `scripts/bootstrap-iam.sh` have no use any more. They stay for this apply, because the Terraform user needs them to delete the resources.
 
 ## 13. Recover the server from a snapshot (#64)
 
@@ -678,7 +625,7 @@ life-journal lets the owner attach photos to bucket-list items (life-journal#29,
 `guardduty.tf` and `access-analyzer.tf` turn on two detection services in `var.region`; findings are emailed through the regional alert topic of section 20 (rules `guardduty-finding` and `access-analyzer-finding`, in `security-alerts.tf`).
 
 - **GuardDuty** reads CloudTrail management events, DNS logs and VPC flow logs that AWS collects itself, and flags a key used from an unusual place, unusual API calls and known bad addresses. Only findings of **severity 4 or more** (medium and high) are mailed; the console shows the rest. The paid add-ons (S3 data events, EKS audit logs, EBS malware protection, RDS login events, Lambda network logs, runtime monitoring) are written down as `DISABLED` in `aws_guardduty_detector_feature.off`; turn one on only when the trial shows a need.
-- **Access Analyzer** (`sirloinbh-account`, external access, type `ACCOUNT`) flags a bucket, role, key or other resource that becomes reachable from outside the account. It is free. It watches `var.region`, where the buckets are. The wiki's CloudFront origin access and the GitHub OIDC deploy role are expected findings; archive each one in the console with a reason (Access Analyzer → Findings → Archive).
+- **Access Analyzer** (`sirloinbh-account`, external access, type `ACCOUNT`) flags a bucket, role, key or other resource that becomes reachable from outside the account. It is free. It watches `var.region`, where the buckets are. Archive an expected finding in the console with a reason (Access Analyzer → Findings → Archive).
 - **Cost**: GuardDuty is free for 30 days, then about a few USD a month for this account. **[User]** after the first apply, note the trial end date (console → GuardDuty → Settings → Usage) and the real monthly cost in this section: trial ends: _unknown until applied_; cost: _unknown until applied_.
 - **Terraform user permissions**: `terraform-guardrails` gains `GuardDuty` and `AccessAnalyzer`; `terraform-boundary` gains `guardduty:*` and `access-analyzer:*` in `Services`. The service-linked roles (`AWSServiceRoleForAmazonGuardDuty`, `AWSServiceRoleForAccessAnalyzer`) are made by the bootstrap (step 0b), because the Terraform user cannot create roles.
 - **Order (user steps marked)**: merge; **[User]** run the bootstrap again in CloudShell (section 1-2, step 3); plan and show the user (expect 1 detector, 6 detector features, 1 analyzer, 2 rules and 2 targets in `var.region`; the in-place update of `terraform-guardrails`; `0 to destroy`); **[User]** apply only with the user's OK.

@@ -16,8 +16,8 @@ resource "aws_s3_bucket" "this" {
   object_lock_enabled = var.object_lock_on_existing ? null : var.object_lock_days != null
   lifecycle {
     # Every bucket here holds data that is lost with it (DB dump copies, app files, the
-    # Terraform state) or is served from it (the wiki). prevent_destroy cannot come from a
-    # variable, so it holds for all of them; to remove a bucket, see docs/operations.md.
+    # Terraform state). prevent_destroy cannot come from a variable, so it holds for all of
+    # them; to remove a bucket, see docs/operations.md.
     prevent_destroy = true
   }
 }
