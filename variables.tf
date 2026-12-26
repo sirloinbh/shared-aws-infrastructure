@@ -82,31 +82,6 @@ variable "state_version_days" {
   default = 90
 }
 
-# Study notes wiki (wiki.tf). SHA-256 (64 lower-case hex characters) of the Authorization header
-# the browser sends for the wiki's user name and password. docs/operations.md section 12 shows
-# how to compute it; the password itself is stored nowhere.
-variable "wiki_auth_sha256" {
-  type        = string
-  description = "SHA-256 of the HTTP basic authentication header of the wiki. Keep it in terraform.tfvars (git-ignored)."
-  validation {
-    condition     = can(regex("^[0-9a-f]{64}$", var.wiki_auth_sha256))
-    error_message = "Enter 64 lower-case hex characters (docs/operations.md section 12)."
-  }
-}
-# The repository uses GitHub's immutable OIDC subject, which names the owner and repository by
-# their IDs as well as their names. A repository renamed later, or deleted and re-created with the
-# same name, gets a new ID and so cannot assume the deploy role (docs/operations.md section 12-3).
-# The IDs are public, not secrets.
-variable "wiki_oidc_subject_prefix" {
-  type        = string
-  default     = "repo:sirloinbh@129952654/develop-skill@1442840255"
-  description = "OIDC sub prefix of the repository whose main-branch workflow may deploy the wiki: repo:<owner>@<owner ID>/<repo>@<repo ID>."
-
-  validation {
-    condition     = can(regex("^repo:[^@/:]+@[0-9]+/[^@/:]+@[0-9]+$", var.wiki_oidc_subject_prefix))
-    error_message = "Use the immutable form repo:<owner>@<owner ID>/<repo>@<repo ID> (gh api repos/<owner>/<repo>/actions/oidc/customization/sub)."
-  }
-}
 variable "uptime_alert_emails" {
   type        = list(string)
   default     = []

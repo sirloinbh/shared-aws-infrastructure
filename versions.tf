@@ -18,7 +18,7 @@ provider "aws" {
   region  = var.region
   profile = var.aws_profile
 }
-# CloudFront reads certificates only from us-east-1 (wiki.tf).
+# For what AWS keeps only in us-east-1: the DNSSEC key (dnssec.tf) and the global alerts (security-alerts.tf).
 provider "aws" {
   alias   = "us_east_1"
   region  = "us-east-1"
