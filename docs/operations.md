@@ -468,15 +468,20 @@ The wiki runs on the app server behind the shared sign-in; `wiki.tf` holds only 
 Until #184 the wiki was a CloudFront site with one shared password (`wiki_auth_sha256`), an S3 bucket and an upload role for GitHub Actions. To remove them:
 
 1. The new wiki works on `https://wiki.daysofme.com/`, and develop-skill no longer uploads to S3.
-2. Empty the old bucket, or its deletion fails. Every file in it is built from the notes and is in the new wiki too:
-   `aws s3 rm s3://sirloinbh-wiki-site-<account ID> --recursive --profile workout-personal`
-3. Plan and apply only these resources, because `main` also holds other changes that are not applied yet. Removing a CloudFront distribution takes 5 to 15 minutes.
+2. Empty the old bucket, or its deletion fails. Every file in it is built from the notes and is in the new wiki too. The first `aws s3 ls` shows the number of files and their size; the bucket has no versioning, so `rm` is final:
+   ```powershell
+   $bucket = "s3://sirloinbh-wiki-site-$(aws sts get-caller-identity --profile workout-personal --query Account --output text)"
+   aws s3 ls $bucket --recursive --summarize --profile workout-personal | Select-Object -Last 2
+   aws s3 rm $bucket --recursive --only-show-errors --profile workout-personal
+   ```
+3. Plan and apply only these resources, because `main` also holds other changes that are not applied yet. The filter keeps the resource names and the summary: the full plan also prints the code of the deleted function, which contains the password hash. Removing a CloudFront distribution takes 5 to 15 minutes.
    ```powershell
    $wiki = "aws_route53_record.wiki", "aws_route53_record.caa", "aws_route53_record.wiki_cert", "aws_acm_certificate.wiki", "aws_acm_certificate_validation.wiki", "aws_cloudfront_distribution.wiki", "aws_cloudfront_function.wiki", "aws_cloudfront_origin_access_control.wiki", "aws_iam_openid_connect_provider.github", "aws_iam_role.wiki_deploy", "aws_iam_role_policy.wiki_deploy", "module.wiki"
-   terraform plan ($wiki | ForEach-Object { "-target=$_" }) "-out=wiki-retire.tfplan"
+   terraform plan -no-color ($wiki | ForEach-Object { "-target=$_" }) "-out=wiki-retire.tfplan" | Select-String "will be|must be|^Plan:"
    terraform apply wiki-retire.tfplan
+   Remove-Item wiki-retire.tfplan
    ```
-   The plan must say `0 to add, 2 to change, 15 to destroy`: the CAA record and the TTL of the wiki record change, and only wiki resources are destroyed.
+   The plan must say `0 to add, 2 to change, 15 to destroy`: the CAA record and the TTL of the wiki record change, and only wiki resources are destroyed. The plan file contains the hash too, so the last line deletes it.
 4. Delete the `wiki_auth_sha256` line from `terraform.tfvars`.
 5. After that apply, the policy `terraform-wiki-site` and the wiki parts of `scripts/bootstrap-iam.sh` have no use any more. They stay for this apply, because the Terraform user needs them to delete the resources.
 
