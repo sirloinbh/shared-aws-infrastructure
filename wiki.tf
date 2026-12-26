@@ -167,16 +167,18 @@ resource "aws_cloudfront_distribution" "wiki" {
   }
 }
 
+# The wiki moves to the app server, behind the shared sign-in (#183, sirloinbh/develop-skill#103). The
+# distribution above stays until the new wiki is checked, so pointing this record back at it is the way
+# back (docs/operations.md section 12-5). No AAAA record: the server has only an IPv4 address.
+# for_each keeps the old address of the A record in the state, so it is changed in place, without a gap.
+# The TTL is short for the move. The name is not in apps.json, because the wiki is not an app.
 resource "aws_route53_record" "wiki" {
-  for_each = toset(["A", "AAAA"])
+  for_each = toset(["A"])
   zone_id  = data.aws_route53_zone.root.zone_id
   name     = local.wiki_domain
   type     = each.key
-  alias {
-    name                   = aws_cloudfront_distribution.wiki.domain_name
-    zone_id                = aws_cloudfront_distribution.wiki.hosted_zone_id
-    evaluate_target_health = false
-  }
+  ttl      = 60
+  records  = [aws_lightsail_static_ip.app.ip_address]
 }
 
 # GitHub Actions proves which repository and branch a workflow runs for with a signed token.
