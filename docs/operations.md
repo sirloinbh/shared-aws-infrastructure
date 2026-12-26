@@ -523,6 +523,21 @@ The deploy role carries the permissions boundary `terraform-role-boundary` (`per
 - **After the apply**, re-run the `wiki` workflow (12-1 step 5); it must upload and clear the cache as before.
 - **A new permission for the deploy role** needs it in both places: the inline policy in `wiki.tf` and `terraform-role-boundary` in `scripts/bootstrap-iam.sh` (then the bootstrap again).
 
+### 12-5. Moving the wiki to the app server (#183, #184)
+
+Since 2026-12-26 the owner wants the wiki behind the shared sign-in, so it moves to the app server (sirloinbh/develop-skill#103, its `docs/wiki-site.md`). It takes two applies, so the CloudFront wiki is the way back until the new one is checked.
+
+1. **Before the first apply**, the new wiki must answer on the server. From the PC: `curl.exe -sI --resolve wiki.daysofme.com:443:<app_public_ip> https://wiki.daysofme.com/` shows `302` and a `location` that starts with `https://auth.daysofme.com/sign-in`.
+2. **First apply (#183):** the A record points at the server and the AAAA record is deleted. Limit the plan to this record, because `main` also holds other changes that are not applied yet (DNSSEC, GuardDuty and others):
+   ```powershell
+   terraform plan "-target=aws_route53_record.wiki" "-out=wiki-dns.tfplan"
+   terraform apply wiki-dns.tfplan
+   ```
+   The plan must say `0 to add, 1 to change, 1 to destroy`: `aws_route53_record.wiki["A"]` updated in place and `aws_route53_record.wiki["AAAA"]` destroyed. CloudFront, the bucket and the password stay.
+3. **Check** after about two minutes: `https://wiki.daysofme.com/` leads to the sign-in page, and the wiki opens after it.
+4. **Way back:** revert the pull request of #183, then plan and apply with the same `-target`. The plan changes the A record back to CloudFront and adds the AAAA record. The old wiki asks for its password again; its pages are up to date, because develop-skill keeps uploading them until #184.
+5. **Second apply (#184):** only after the check. It removes CloudFront and the password hash, so step 4 no longer works afterwards.
+
 ## 13. Recover the server from a snapshot (#64)
 
 The Lightsail snapshot is the only recovery path for the whole server (user decision 2026-11-21). The server holds every app, shared-auth, shared-ai, the nginx proxy, the certbot certificates, the shared `.env`, and the timers, and no repo can rebuild them all; `user-data.sh` gives a new instance only the host baseline. Use this when the instance is broken or lost. To change the plan size instead, use section 11.
