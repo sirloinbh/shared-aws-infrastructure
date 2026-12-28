@@ -1,5 +1,5 @@
 {
-  "centralSha": "5b14fc6663b2c6eb05b13e27e7a1a1d861e56057",
+  "centralSha": "0f44e72c35899db94e8a39492c64800aaf83c104",
   "profile": "infra",
   "project": null,
   "files": {
@@ -10,7 +10,7 @@
     },
     ".claude/hooks/block-package-installs.mjs": {
       "mode": "full",
-      "sha256": "10a3bdaa5597bde0580451adf8515b9e3997714b6fc2e82419f24ee28a5bfc19",
+      "sha256": "a6cd418ae464af10d33be8a07b7c2c6d1c8257f99559c519748dd79d4204bbe9",
       "source": "templates/common/.claude/hooks/block-package-installs.mjs"
     },
     ".claude/hooks/pc-setup-notice.mjs": {
@@ -100,7 +100,7 @@
     },
     ".github/workflows/ci.yml": {
       "mode": "full",
-      "sha256": "c22f538b225a53034c3a7246b477e3e0034d805ce65fe4a58e2b5650cc133fa4",
+      "sha256": "a88d80544f67457e3f74a43b4f0c5a448b4e0a37abe30e555d5bb3a185a96871",
       "source": "templates/infra/.github/workflows/ci.yml.tmpl"
     },
     ".gitignore": {
@@ -115,7 +115,7 @@
     },
     ".standards/check.mjs": {
       "mode": "full",
-      "sha256": "0dbf220d7582965815b11c47a80ac702ce7b203c2e3c607867bff15da66906e8",
+      "sha256": "1c24565c5990711b335f242724ce81c4d7ad056129a87bdb8623c409e78b0688",
       "source": "scripts/standards-check.mjs"
     },
     ".standards/ioc-scan.mjs": {
@@ -125,7 +125,7 @@
     },
     ".standards/lib/env-tags.mjs": {
       "mode": "full",
-      "sha256": "337cd27cdd736960cedb4f8fca597f1e6721446ffadaa9e36d0a25aa44cfebfd",
+      "sha256": "424722a30c3b7dfdc12058765ac7917ef1aa7487cddac91cfb81bae8d90a853b",
       "source": "scripts/lib/env-tags.mjs"
     },
     ".standards/lib/hash.mjs": {
@@ -135,7 +135,7 @@
     },
     ".standards/lib/manifest.mjs": {
       "mode": "full",
-      "sha256": "cd27f8b1877953444c098a406bedef1eb455fe15403fda194ef47d76bbb85f03",
+      "sha256": "841ee4aef5726eb5cfc04de1f00d017d9128e9272a7b1b90f5e735c1aa2c3006",
       "source": "scripts/lib/manifest.mjs"
     },
     ".standards/lib/render.mjs": {

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   ci:
-    uses: sirloinbh/project-standards/.github/workflows/reusable-infra-ci.yml@22a353359601696b74328b032b106029efeee224
+    uses: sirloinbh/project-standards/.github/workflows/reusable-infra-ci.yml@b9be54332b058b8b1c0d8e41c41a2edde7d47170
     with:
       terraform-version: '1.16.5'
       node-version: '24.21.0'
