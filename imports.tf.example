@@ -120,6 +120,12 @@ import {
   to = aws_route53_hosted_zone_dnssec.root
   id = local.recovery_zone
 }
+# The two alarms on signing problems. Unlike the three above, these may be created again.
+import {
+  for_each = local.dnssec_alarms
+  to       = aws_cloudwatch_metric_alarm.dnssec[each.key]
+  id       = "sirloinbh-dnssec-${each.key}"
+}
 
 # --- Terraform user policies that iam.tf does not import itself ---
 import {
