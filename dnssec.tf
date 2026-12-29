@@ -68,6 +68,44 @@ resource "aws_route53_hosted_zone_dnssec" "root" {
   signing_status = "SIGNING"
 }
 
+# Signing problems that can stop every name under the domain from resolving once the DS record exists (#210).
+# Route 53 sends both metrics to CloudWatch in us-east-1 only, one value every 4 hours, so a problem is mailed
+# within hours, not minutes. The mail goes through the us-east-1 topic of the security alerts (security-alerts.tf).
+# First steps: docs/operations.md section 25.
+locals {
+  dnssec_alarms = {
+    "internal-failure" = {
+      metric      = "DNSSECInternalFailure"
+      description = "Route 53 reports an internal DNSSEC failure in the hosted zone."
+    }
+    "key-needs-action" = {
+      metric      = "DNSSECKeySigningKeysNeedingAction"
+      description = "A DNSSEC key signing key needs action: Route 53 cannot use its KMS key."
+    }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "dnssec" {
+  for_each            = local.dnssec_alarms
+  provider            = aws.us_east_1
+  alarm_name          = "sirloinbh-dnssec-${each.key}"
+  alarm_description   = "${each.value.description} First steps: docs/operations.md section 25."
+  namespace           = "AWS/Route53"
+  metric_name         = each.value.metric
+  dimensions          = { HostedZoneId = data.aws_route53_zone.root.zone_id }
+  statistic           = "Sum"
+  period              = 14400
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  # A value that comes a little late must not end the alarm, so a gap keeps the state.
+  treat_missing_data = "ignore"
+  alarm_actions      = [module.security_alerts_global.topic_arn]
+  ok_actions         = [module.security_alerts_global.topic_arn]
+  tags               = local.tags
+  depends_on         = [terraform_data.account_guard, aws_iam_policy.terraform["terraform-route53-dns"]]
+}
+
 output "dnssec_ds_record" {
   description = "The DS record to add at the registrar after the zone is signed (docs/operations.md section 25). Not a secret."
   value       = aws_route53_key_signing_key.root.ds_record
