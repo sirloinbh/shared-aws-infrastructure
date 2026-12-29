@@ -1,0 +1,546 @@
+# Import list for a lost Terraform state (#194). Follow docs/operations.md section 4; do not use it otherwise.
+# Terraform does not load this file. Copy it to imports.local.tf (git-ignored) and make imports-ids.local.tf
+# next to it with scripts/recovery-ids.sh, which finds the IDs that AWS made (local.recovered.*).
+#
+# Not here, because they cannot be imported or need no import; only these may show as "will be created":
+#   aws_lightsail_key_pair.deploy, aws_lightsail_instance_public_ports.app, terraform_data.account_guard,
+#   aws_guardduty_detector_feature.off[*], and email subscriptions that nobody confirmed yet.
+# Not here, because iam.tf already imports them: the policies in local.terraform_imported_policies.
+#
+# When you add a resource to the configuration, add its import here in the same pull request.
+
+locals {
+  recovery_account = var.expected_account_id
+  recovery_zone    = data.aws_route53_zone.root.zone_id
+  # aws_iam_user.<key> => the user name after "sirloinbh-apps-", for the users that have the server IP rule.
+  recovery_ip_locked_users = merge(
+    { for app in local.registry.secretApps : "secrets_app_${app}" => "secrets-${app}" },
+    {
+      backup_uploader          = "backup-uploader"
+      certbot                  = "certbot"
+      cert_manager_files       = "cert-manager-files"
+      life_journal_photos      = "life-journal-photos"
+      money_ledger_photos      = "money-ledger-photos"
+      secrets_reader           = "secrets-reader"
+      security_events_uploader = "security-events-uploader"
+      study_log_files          = "study-log-files"
+      study_log_mail           = "study-log-mail"
+      uptime_alerts            = "uptime-alerts"
+    },
+  )
+}
+
+# --- The server (main.tf, server-ip.tf) ---
+import {
+  to = aws_lightsail_instance.app
+  id = var.instance_name
+}
+import {
+  to = aws_lightsail_static_ip.app
+  id = "${var.project}-ip"
+}
+import {
+  to = aws_lightsail_static_ip_attachment.app
+  id = "${var.project}-ip"
+}
+import {
+  to = aws_ssm_parameter.server_static_ip
+  id = "/sirloinbh/shared/server-static-ip"
+}
+
+# --- Costs and account-wide guards (main.tf, cost.tf, guardrails.tf, guardduty.tf, access-analyzer.tf) ---
+import {
+  to = aws_budgets_budget.monthly
+  id = "${local.recovery_account}:${var.project}-monthly"
+}
+import {
+  to = aws_ce_anomaly_monitor.services
+  id = local.recovered.cost_anomaly_monitor_arn
+}
+import {
+  to = aws_ce_anomaly_subscription.daily
+  id = local.recovered.cost_anomaly_subscription_arn
+}
+import {
+  to = aws_s3_account_public_access_block.this
+  id = local.recovery_account
+}
+import {
+  to = aws_guardduty_detector.this
+  id = local.recovered.guardduty_detector_id
+}
+import {
+  to = aws_accessanalyzer_analyzer.account
+  id = "sirloinbh-account"
+}
+import {
+  to = aws_cloudtrail.audit
+  id = local.cloudtrail_arn
+}
+
+# --- DNS records (dns.tf, wiki.tf, mail-auth.tf) ---
+import {
+  for_each = toset(local.registry.apps)
+  to       = aws_route53_record.apps[each.key]
+  id       = "${local.recovery_zone}_${each.key}.${var.root_domain}_A"
+}
+import {
+  for_each = toset(local.registry.sharedServices)
+  to       = aws_route53_record.services[each.key]
+  id       = "${local.recovery_zone}_${each.key}.${var.root_domain}_A"
+}
+import {
+  to = aws_route53_record.wiki["A"]
+  id = "${local.recovery_zone}_wiki.${var.root_domain}_A"
+}
+import {
+  to = aws_route53_record.caa
+  id = "${local.recovery_zone}_${var.root_domain}_CAA"
+}
+import {
+  to = aws_route53_record.spf
+  id = "${local.recovery_zone}_${var.root_domain}_TXT"
+}
+import {
+  to = aws_route53_record.dmarc
+  id = "${local.recovery_zone}__dmarc.${var.root_domain}_TXT"
+}
+
+# --- DNSSEC (dnssec.tf). IMPORT ONLY: never let the plan create these three. A second key does not match the
+# DS record at the registrar, and then the whole domain stops resolving (docs/operations.md section 25). ---
+import {
+  to = aws_kms_key.dnssec
+  id = local.recovered.dnssec_kms_key_id
+}
+import {
+  to = aws_route53_key_signing_key.root
+  id = "${local.recovery_zone},sirloinbh_ksk"
+}
+import {
+  to = aws_route53_hosted_zone_dnssec.root
+  id = local.recovery_zone
+}
+
+# --- Terraform user policies that iam.tf does not import itself ---
+import {
+  for_each = setsubtract(local.terraform_policies, local.terraform_imported_policies)
+  to       = aws_iam_policy.terraform[each.key]
+  id       = "arn:aws:iam::${local.recovery_account}:policy/${each.key}"
+}
+import {
+  for_each = setsubtract(local.terraform_policies, local.terraform_imported_policies)
+  to       = aws_iam_user_policy_attachment.terraform[each.key]
+  id       = "${local.terraform_user}/arn:aws:iam::${local.recovery_account}:policy/${each.key}"
+}
+
+# --- Server users and their inline policies (the access keys are not in Terraform and keep working) ---
+import {
+  to = aws_iam_user.backup_uploader
+  id = "${local.shared_prefix}-backup-uploader"
+}
+import {
+  to = aws_iam_user_policy.backup_uploader
+  id = "${local.shared_prefix}-backup-uploader:put-db-dumps"
+}
+import {
+  to = aws_iam_user.certbot
+  id = "${local.shared_prefix}-certbot"
+}
+import {
+  to = aws_iam_user_policy.certbot
+  id = "${local.shared_prefix}-certbot:acme-dns-challenge"
+}
+import {
+  to = aws_iam_user.cert_manager_files
+  id = "${local.shared_prefix}-cert-manager-files"
+}
+import {
+  to = aws_iam_user_policy.cert_manager_files
+  id = "${local.shared_prefix}-cert-manager-files:cert-manager-files"
+}
+import {
+  to = aws_iam_user.life_journal_photos
+  id = "${local.shared_prefix}-life-journal-photos"
+}
+import {
+  to = aws_iam_user_policy.life_journal_photos
+  id = "${local.shared_prefix}-life-journal-photos:life-journal-photos"
+}
+import {
+  to = aws_iam_user.money_ledger_photos
+  id = "${local.shared_prefix}-money-ledger-photos"
+}
+import {
+  to = aws_iam_user_policy.money_ledger_photos
+  id = "${local.shared_prefix}-money-ledger-photos:money-ledger-photos"
+}
+import {
+  to = aws_iam_user.secrets_reader
+  id = "${local.shared_prefix}-secrets-reader"
+}
+import {
+  to = aws_iam_user_policy.secrets_reader
+  id = "${local.shared_prefix}-secrets-reader:read-app-keys"
+}
+import {
+  to = aws_iam_user.security_events_reader
+  id = "${local.shared_prefix}-security-events-reader"
+}
+import {
+  to = aws_iam_user_policy.security_events_reader
+  id = "${local.shared_prefix}-security-events-reader:read-security-events"
+}
+import {
+  to = aws_iam_user.security_events_uploader
+  id = "${local.shared_prefix}-security-events-uploader"
+}
+import {
+  to = aws_iam_user_policy.security_events_uploader
+  id = "${local.shared_prefix}-security-events-uploader:put-security-events"
+}
+import {
+  to = aws_iam_user.study_log_files
+  id = "${local.shared_prefix}-study-log-files"
+}
+import {
+  to = aws_iam_user_policy.study_log_files
+  id = "${local.shared_prefix}-study-log-files:study-log-files"
+}
+import {
+  to = aws_iam_user.study_log_mail
+  id = "${local.shared_prefix}-study-log-mail"
+}
+import {
+  to = aws_iam_user_policy.study_log_mail
+  id = "${local.shared_prefix}-study-log-mail:send-study-log-mail"
+}
+import {
+  to = aws_iam_user.uptime_alerts
+  id = "${local.shared_prefix}-uptime-alerts"
+}
+import {
+  to = aws_iam_user_policy.uptime_alerts
+  id = "${local.shared_prefix}-uptime-alerts:send-uptime-signals"
+}
+import {
+  for_each = local.secret_app_users
+  to       = aws_iam_user.secrets_app[each.key]
+  id       = "${local.shared_prefix}-secrets-${each.key}"
+}
+import {
+  for_each = local.secret_app_users
+  to       = aws_iam_user_policy.secrets_app[each.key]
+  id       = "${local.shared_prefix}-secrets-${each.key}:read-own-app-keys"
+}
+import {
+  for_each = local.recovery_ip_locked_users
+  to       = aws_iam_user_policy.server_ip_only[each.key]
+  id       = "${local.shared_prefix}-${each.value}:deny-outside-server-ip"
+}
+
+# --- Mail and alerts (mail.tf, uptime.tf, security-alerts.tf) ---
+import {
+  to = aws_sesv2_email_identity.study_log_mail
+  id = var.study_log_mail_address
+}
+import {
+  to = aws_sns_topic.uptime
+  id = "arn:aws:sns:${var.region}:${local.recovery_account}:${local.uptime_topic}"
+}
+import {
+  for_each = local.recovered.uptime_subscriptions
+  to       = aws_sns_topic_subscription.uptime_email[each.key]
+  id       = each.value
+}
+import {
+  to = aws_cloudwatch_metric_alarm.uptime_heartbeat
+  id = "sirloinbh-uptime-heartbeat"
+}
+import {
+  to = aws_cloudwatch_metric_alarm.uptime_failing_signals
+  id = "sirloinbh-uptime-failing-signals"
+}
+import {
+  to = module.security_alerts_global.aws_sns_topic.this
+  id = "arn:aws:sns:us-east-1:${local.recovery_account}:sirloinbh-security"
+}
+import {
+  to = module.security_alerts_global.aws_sns_topic_policy.this
+  id = "arn:aws:sns:us-east-1:${local.recovery_account}:sirloinbh-security"
+}
+import {
+  for_each = local.recovered.security_global_subscriptions
+  to       = module.security_alerts_global.aws_sns_topic_subscription.email[each.key]
+  id       = each.value
+}
+import {
+  for_each = local.security_alert_rules_global
+  to       = module.security_alerts_global.aws_cloudwatch_event_rule.this[each.key]
+  id       = "sirloinbh-security-${each.key}"
+}
+import {
+  for_each = local.recovered.security_global_targets
+  to       = module.security_alerts_global.aws_cloudwatch_event_target.this[each.key]
+  id       = "sirloinbh-security-${each.key}/${each.value}"
+}
+import {
+  to = module.security_alerts_regional.aws_sns_topic.this
+  id = "arn:aws:sns:${var.region}:${local.recovery_account}:sirloinbh-security"
+}
+import {
+  to = module.security_alerts_regional.aws_sns_topic_policy.this
+  id = "arn:aws:sns:${var.region}:${local.recovery_account}:sirloinbh-security"
+}
+import {
+  for_each = local.recovered.security_regional_subscriptions
+  to       = module.security_alerts_regional.aws_sns_topic_subscription.email[each.key]
+  id       = each.value
+}
+import {
+  for_each = local.security_alert_rules_regional
+  to       = module.security_alerts_regional.aws_cloudwatch_event_rule.this[each.key]
+  id       = "sirloinbh-security-${each.key}"
+}
+import {
+  for_each = local.recovered.security_regional_targets
+  to       = module.security_alerts_regional.aws_cloudwatch_event_target.this[each.key]
+  id       = "sirloinbh-security-${each.key}/${each.value}"
+}
+
+# --- Buckets (modules/private_bucket): the bucket, then each of its settings. A new bucket must be added here. ---
+# module.backups
+import {
+  to = module.backups.aws_s3_bucket.this
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_object_lock_configuration.this[0]
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+import {
+  to = module.backups.aws_s3_bucket_policy.this
+  id = "sirloinbh-db-backups-${local.recovery_account}"
+}
+# module.cert_manager_files
+import {
+  to = module.cert_manager_files.aws_s3_bucket.this
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+import {
+  to = module.cert_manager_files.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+import {
+  to = module.cert_manager_files.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+import {
+  to = module.cert_manager_files.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+import {
+  to = module.cert_manager_files.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+import {
+  to = module.cert_manager_files.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+import {
+  to = module.cert_manager_files.aws_s3_bucket_policy.this
+  id = "sirloinbh-cert-manager-files-${local.recovery_account}"
+}
+# module.cloudtrail_logs
+import {
+  to = module.cloudtrail_logs.aws_s3_bucket.this
+  id = "sirloinbh-cloudtrail-logs-${local.recovery_account}"
+}
+import {
+  to = module.cloudtrail_logs.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-cloudtrail-logs-${local.recovery_account}"
+}
+import {
+  to = module.cloudtrail_logs.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-cloudtrail-logs-${local.recovery_account}"
+}
+import {
+  to = module.cloudtrail_logs.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-cloudtrail-logs-${local.recovery_account}"
+}
+import {
+  to = module.cloudtrail_logs.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-cloudtrail-logs-${local.recovery_account}"
+}
+import {
+  to = module.cloudtrail_logs.aws_s3_bucket_policy.this
+  id = "sirloinbh-cloudtrail-logs-${local.recovery_account}"
+}
+# module.life_journal_photos
+import {
+  to = module.life_journal_photos.aws_s3_bucket.this
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+import {
+  to = module.life_journal_photos.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+import {
+  to = module.life_journal_photos.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+import {
+  to = module.life_journal_photos.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+import {
+  to = module.life_journal_photos.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+import {
+  to = module.life_journal_photos.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+import {
+  to = module.life_journal_photos.aws_s3_bucket_policy.this
+  id = "sirloinbh-life-journal-photos-${local.recovery_account}"
+}
+# module.money_ledger_photos
+import {
+  to = module.money_ledger_photos.aws_s3_bucket.this
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+import {
+  to = module.money_ledger_photos.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+import {
+  to = module.money_ledger_photos.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+import {
+  to = module.money_ledger_photos.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+import {
+  to = module.money_ledger_photos.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+import {
+  to = module.money_ledger_photos.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+import {
+  to = module.money_ledger_photos.aws_s3_bucket_policy.this
+  id = "sirloinbh-money-ledger-photos-${local.recovery_account}"
+}
+# module.security_events
+import {
+  to = module.security_events.aws_s3_bucket.this
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_object_lock_configuration.this[0]
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+import {
+  to = module.security_events.aws_s3_bucket_policy.this
+  id = "sirloinbh-security-events-${local.recovery_account}"
+}
+# module.study_log_files
+import {
+  to = module.study_log_files.aws_s3_bucket.this
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+import {
+  to = module.study_log_files.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+import {
+  to = module.study_log_files.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+import {
+  to = module.study_log_files.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+import {
+  to = module.study_log_files.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+import {
+  to = module.study_log_files.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+import {
+  to = module.study_log_files.aws_s3_bucket_policy.this
+  id = "sirloinbh-study-log-files-${local.recovery_account}"
+}
+# module.terraform_state
+import {
+  to = module.terraform_state.aws_s3_bucket.this
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
+import {
+  to = module.terraform_state.aws_s3_bucket_public_access_block.this
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
+import {
+  to = module.terraform_state.aws_s3_bucket_ownership_controls.this
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
+import {
+  to = module.terraform_state.aws_s3_bucket_server_side_encryption_configuration.this
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
+import {
+  to = module.terraform_state.aws_s3_bucket_versioning.this[0]
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
+import {
+  to = module.terraform_state.aws_s3_bucket_lifecycle_configuration.this
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
+import {
+  to = module.terraform_state.aws_s3_bucket_policy.this
+  id = "sirloinbh-terraform-state-${local.recovery_account}"
+}
