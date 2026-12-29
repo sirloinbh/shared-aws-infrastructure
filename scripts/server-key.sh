@@ -30,6 +30,10 @@
 # from the AWS CLI into a shell variable and through the stdin of ssh into the remote file. The remote file
 # is copied to <file>.bak.<time> first, and keeps mode 600.
 #
+# If the connection drops during the write, the script reconnects and looks for the new key id in the server
+# file (#190). It deletes the new key only when the id is proven absent; if it cannot look, it keeps the key
+# and prints the commands to check and finish by hand.
+#
 # The permission is iam:CreateAccessKey, iam:UpdateAccessKey, and iam:DeleteAccessKey on user/sirloinbh-apps-*
 # for terraform-workout, which the bootstrap (scripts/bootstrap-iam.sh) grants.
 
@@ -145,6 +149,12 @@ fi
 
 [ -f "$SSH_KEY" ] || fail "SSH key not found: $SSH_KEY (--ssh-key or SERVER_KEY_SSH_KEY)"
 
+# A dead connection ends after about 45 seconds instead of hanging.
+server_ssh() {
+  ssh -i "$SSH_KEY" -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+    "${SSH_USER}@${SSH_HOST}" "$@"
+}
+
 KEYS=$(list_keys)
 COUNT=$(printf '%s' "$KEYS" | grep -c . || true)
 OLD_KEY_ID=""
@@ -192,6 +202,30 @@ echo "WRITTEN $f backup=${bak:-none}"'
 
 REMOTE_CMD=$(printf 'bash -c %q _ %q %q %q' "$REMOTE_SCRIPT" "$ENV_PATH" "$ID_VAR" "$SECRET_VAR")
 
+# Says whether the file holds a key id (not secret). Only "No such file" and a clean grep miss count as absent;
+# anything else (for example no permission) prints neither line, so the caller treats it as unknown.
+CHECK_SCRIPT='set -u
+f=$1; id=$2
+if err=$(LC_ALL=C ls -d -- "$f" 2>&1); then
+  rc=0; grep -qF -- "$id" "$f" || rc=$?
+  case $rc in 0) echo "KEY PRESENT" ;; 1) echo "KEY ABSENT" ;; *) exit 1 ;; esac
+else
+  case "$err" in *"No such file or directory"*) echo "KEY ABSENT" ;; *) echo "$err" >&2; exit 1 ;; esac
+fi'
+
+# Prints PRESENT, ABSENT, or UNKNOWN for a key id in the server file.
+key_on_server() {
+  local cmd out
+  cmd=$(printf 'bash -c %q _ %q %q' "$CHECK_SCRIPT" "$ENV_PATH" "$1")
+  out=$(server_ssh "$cmd" </dev/null) || true
+  if grep -qx 'KEY PRESENT' <<<"$out"; then echo PRESENT
+  elif grep -qx 'KEY ABSENT' <<<"$out"; then echo ABSENT
+  else echo UNKNOWN; fi
+}
+
+# Try the connection first: a wrong address or a blocked IP then stops here, before a key exists.
+server_ssh true </dev/null || fail "cannot connect to the server over SSH; no key was made"
+
 # Make the new key. The aws output is held in variables only. xtrace stays off.
 set +x
 NEW=$(aws_iam create-access-key --user-name "$IAM_USER" \
@@ -202,19 +236,45 @@ unset NEW
 [[ "$NEW_ID" =~ ^AKIA[A-Z0-9]{12,}$ && -n "$NEW_SECRET" ]] || fail "unexpected answer from create-access-key"
 say "created key $NEW_ID for $IAM_USER"
 
-RESULT=$(printf '%s\n%s\n' "$NEW_ID" "$NEW_SECRET" \
-  | ssh -i "$SSH_KEY" "${SSH_USER}@${SSH_HOST}" "$REMOTE_CMD") || RESULT=""
+# The remote script replaces the file before it answers, so a failed ssh does not mean a failed write (#190).
+# Judge by the WRITTEN line, then by what the server file holds, never by the ssh exit status alone.
+SSH_STATUS=0
+RESULT=$(printf '%s\n%s\n' "$NEW_ID" "$NEW_SECRET" | server_ssh "$REMOTE_CMD") || SSH_STATUS=$?
 unset NEW_SECRET
-case "$RESULT" in
-  WRITTEN\ *) say "$RESULT" ;;
-  *)
-    # The key never reached the server, so nothing uses it: remove it so the user is not left with a stray key.
-    if aws_iam delete-access-key --user-name "$IAM_USER" --access-key-id "$NEW_ID"; then
-      fail "writing to the server failed; the new key $NEW_ID was deleted again, nothing changed"
-    fi
-    fail "writing to the server failed and the new key $NEW_ID could not be deleted; delete it: aws iam delete-access-key --user-name $IAM_USER --access-key-id $NEW_ID --profile $PROFILE"
-    ;;
-esac
+WRITTEN=$(grep -m 1 '^WRITTEN ' <<<"$RESULT" || true)
+if [ -n "$WRITTEN" ]; then
+  say "$WRITTEN"
+  [ "$SSH_STATUS" -eq 0 ] || say "ssh ended with status $SSH_STATUS after the write; the write itself is complete"
+else
+  echo "No answer from the write (ssh status $SSH_STATUS); checking the server file for $NEW_ID" >&2
+  # After a drop the remote script may still be running for a moment; let it end before looking.
+  sleep "${SERVER_KEY_CHECK_WAIT:-5}"
+  case "$(key_on_server "$NEW_ID")" in
+    PRESENT) say "the connection dropped, but $ENV_PATH holds the new key $NEW_ID; the write is complete" ;;
+    ABSENT)
+      # The key never reached the server, so nothing uses it: remove it so the user is not left with a stray key.
+      if aws_iam delete-access-key --user-name "$IAM_USER" --access-key-id "$NEW_ID"; then
+        fail "writing to the server failed; the new key $NEW_ID was deleted again, nothing changed"
+      fi
+      fail "writing to the server failed and the new key $NEW_ID could not be deleted; delete it: aws iam delete-access-key --user-name $IAM_USER --access-key-id $NEW_ID --profile $PROFILE"
+      ;;
+    *)
+      SSH_LINE="ssh -i $SSH_KEY ${SSH_USER}@${SSH_HOST}"
+      DELETE_LINE="aws iam delete-access-key --user-name $IAM_USER --access-key-id $NEW_ID --profile $PROFILE"
+      cat >&2 <<EOF
+UNKNOWN whether $ENV_PATH holds the new key $NEW_ID. The key was kept${OLD_KEY_ID:+, and the old key $OLD_KEY_ID is still Active}.
+  1. When the server answers again, look for the key id (not secret):
+       $SSH_LINE 'grep -F $NEW_ID $ENV_PATH'
+  2. If it is found, the write is complete: recreate the app container and go on as after a normal run.
+     To go back to the old values instead, restore the backup of this run, then delete the new key as in step 3:
+       $SSH_LINE 'cp -p "\$(ls -t ${ENV_PATH}.bak.* | head -n 1)" $ENV_PATH'
+  3. Only if grep ran and did not find it (do not restore a backup then), delete the new key:
+       $DELETE_LINE
+EOF
+      fail "the state of the new key $NEW_ID is unknown; follow the steps above"
+      ;;
+  esac
+fi
 
 say "wrote $ID_VAR and $SECRET_VAR to $ENV_PATH on the server (mode 600)"
 if [ "$CMD" = rotate ]; then

@@ -380,7 +380,7 @@ All apps on the server share these users, so they are named `sirloinbh-apps-*`, 
 | `sirloinbh-apps-uptime-alerts` (#105) | Only put CloudWatch metrics in the `ProjectStandards/Uptime` namespace and publish to the `sirloinbh-uptime-alerts` topic. It cannot read metrics, change alarms or subscribe | `AWS_ALERT_ACCESS_KEY_ID`, `AWS_ALERT_SECRET_ACCESS_KEY`, plus `AWS_ALERT_TOPIC_ARN` (= the `uptime_alert_topic_arn` output), `AWS_ALERT_REGION` and `AWS_ALERT_NAMESPACE` (read by `signals.sh` of the server proxy, project-standards `docs/server-proxy.md`, "AWS alert path") |
 | `sirloinbh-apps-secrets-reader` | Only read (`ssm:GetParameter`) SSM parameters under `/sirloinbh/shared/` and `/sirloinbh/<app>/` for the apps in `local.registry.secretApps` (the generated `apps.json`, read in `registry.tf`; project-standards ADR-0014) | `SECRETS_AWS_ACCESS_KEY_ID`, `SECRETS_AWS_SECRET_ACCESS_KEY` (read by every app whose `.env.example` tags a key with `@ssm=`, and by apps that use the Claude API) |
 
-1. Make the key and write it into the server file with the script (it backs up the file as `<file>.bak.<time>` first, keeps mode 600, and deletes the new key again if the write fails). Example for cert-manager (the user suffix is the part after `sirloinbh-apps-`; `FILE_BUCKET` and `AWS_REGION` are set separately, see the table):
+1. Make the key and write it into the server file with the script (it backs up the file as `<file>.bak.<time>` first, keeps mode 600, and deletes the new key again if the write provably failed; see section 10-2 for a dropped connection). Example for cert-manager (the user suffix is the part after `sirloinbh-apps-`; `FILE_BUCKET` and `AWS_REGION` are set separately, see the table):
    ```bash
    bash scripts/server-key.sh create cert-manager-files /opt/cert-manager/.env --profile workout-personal
    ```
@@ -439,6 +439,7 @@ The keys are long-lived and Terraform does not track them, so their age is check
   4. Deactivate the old key: `bash scripts/server-key.sh deactivate <user suffix> <old access key ID> --profile workout-personal` (the script printed the exact line). Wait a day for failures.
   5. Delete the old key: `bash scripts/server-key.sh delete <user suffix> <old access key ID> --profile workout-personal` (it refuses a key that is still Active). If something fails after step 4, make the old key active again (console, or `aws iam update-access-key --status Active`), fix the cause, and repeat.
   6. Remove the `.env.bak.*` backups on the server (they hold the old secret).
+- **If the connection drops while the script writes** (#190): the server file may already hold the new key, so the script reconnects and looks for the new key ID in it. If the ID is there, the run counts as done. If it is provably not there, the script deletes the new key and says "nothing changed". If it cannot look, it keeps the key, says `UNKNOWN`, and prints the check, restore and delete commands: run the check first, and delete the new key only when the check ran and did not find the ID. A server that cannot be reached at the start stops the script before a key is made.
 
 ## 11. Resize the server (from a snapshot)
 
