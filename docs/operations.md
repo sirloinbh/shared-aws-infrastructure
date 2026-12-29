@@ -232,56 +232,68 @@ aws lightsail get-key-pairs @p --query "keyPairs[].name" --output table
 aws lightsail get-instance-port-states @p --instance-name sirloinbh-apps --output table
 ```
 
-### 4-2. Whether each resource can be imported
+### 4-2. What is imported and what is created again
 
-| Resource | import | Handling |
+[`imports.tf.example`](../imports.tf.example) in the repo root lists every resource that can be imported, with its ID. Terraform does not load that file; you copy it in 4-3. The IDs that AWS made itself (KMS key, GuardDuty detector, cost anomaly items, email subscriptions, alert targets) come from `scripts/recovery-ids.sh`, which only reads.
+
+**Only these may show as `will be created`:**
+
+| Resource | Why it is not imported | What apply does |
 |---|---|---|
-| `aws_lightsail_instance.app` | Possible (name) | import |
-| `aws_lightsail_static_ip.app` | Possible (name, provider v6.8.0 or later) | import |
-| `aws_lightsail_static_ip_attachment.app` | Possible (static IP name, v6.10.0 or later) | import |
-| `aws_budgets_budget.monthly` | Possible (`account ID:name`) | import |
-| `aws_lightsail_key_pair.deploy` | Not possible | Delete the existing key pair in the console and create a new one with apply |
-| `aws_lightsail_instance_public_ports.app` | Not possible | apply overwrites it with the same rules |
-| `terraform_data.account_guard` | Not applicable | apply creates it anew (nothing is created in AWS) |
-| `module.backups` (the bucket and its 6 settings in `modules/private_bucket`: public access block, ownership, encryption, `versioning[0]`, lifecycle, policy) | Possible (bucket name) | import. Do not create it anew, because deleting the bucket also deletes the copies |
-| `module.study_log_files` (the bucket and its 6 settings: public access block, ownership, encryption, `versioning[0]`, lifecycle, policy) | Possible (bucket name) | import. Do not create it anew, because deleting the bucket also deletes the files |
-| `module.cert_manager_files` (#136, the bucket and its 6 settings, as above) | Possible (bucket name) | import. Do not create it anew, because deleting the bucket also deletes the certificate files |
-| `module.life_journal_photos` (#145, the bucket and its 6 settings, as above) | Possible (bucket name) | import. Do not create it anew, because deleting the bucket also deletes the photos |
-| `module.terraform_state` (the bucket and its 6 settings: public access block, ownership, encryption, `versioning[0]`, lifecycle, policy) | Possible (bucket name) | import. Do not create it anew; it has `prevent_destroy` and holds every earlier state |
-| `aws_iam_user.*`, `aws_iam_user_policy.*` | Possible (user name, `user:policy name`) | import |
-| `aws_route53_record.wiki["A"]` | Possible (`zone ID_name_type`) | import |
-| `aws_iam_policy.terraform[*]`, `aws_iam_user_policy_attachment.terraform[*]` (#79) | Possible (policy ARN, `user/policy ARN`) | The `import` blocks in `iam.tf` adopt them on the next plan. `terraform-boundary`, `terraform-iam-self`, `terraform-role-boundary`, and `terraform-server-user-boundary` are not in the state; they stay as the bootstrap (section 1-2, step 3) made them |
+| `aws_lightsail_key_pair.deploy` | Import is not possible | Registers this PC's public key again. Delete the existing key pair first (4-3, step 6). The running server does not change |
+| `aws_lightsail_instance_public_ports.app` | Import is not possible | Overwrites the firewall with the same rules |
+| `aws_guardduty_detector_feature.off[*]` (6) | Import is not possible | Sets the paid features to off again |
+| `terraform_data.account_guard` | Exists only in the state | Nothing in AWS |
+| An email subscription (`aws_sns_topic_subscription`) that nobody confirmed | It has no ID yet; the script prints a `NOTE` | Sends the confirmation mail again |
+| A resource that was merged but **never applied** | It does not exist in AWS | Creates it for the first time. Confirm in the console that it does not exist (4-3, step 3) |
+
+**Import only, never create:** `aws_kms_key.dnssec`, `aws_route53_key_signing_key.root` and `aws_route53_hosted_zone_dnssec.root`. If the zone is signed and the plan wants to create one of them, stop. A new key does not match the DS record at the registrar, and then every name under the domain stops resolving (section 25). The buckets are also import only, because they hold the only copy of their data.
+
+Not in Terraform at all: the bootstrap policies `terraform-boundary`, `terraform-iam-self`, `terraform-role-boundary` and `terraform-server-user-boundary` (section 1-2, step 3), and the access keys of the server users. Both keep working without the state.
 
 ### 4-3. Procedure
 
-1. Create an import file that you will not commit, and make git ignore it in this clone only.
+Do this in the repo folder with `terraform.tfvars` and `state.tfbackend` in place (1-4). Check first that `instance_name` and `bundle_id` match the running server.
+
+1. Copy the list. Git ignores `imports*.local.tf`.
    ```powershell
-   Add-Content .git\info\exclude "imports.local.tf"
+   Copy-Item imports.tf.example imports.local.tf
    ```
-   `imports.local.tf`:
-   ```hcl
-   import {
-     to = aws_lightsail_instance.app
-     id = var.instance_name
-   }
-   import {
-     to = aws_lightsail_static_ip.app
-     id = "${var.project}-ip"
-   }
-   import {
-     to = aws_lightsail_static_ip_attachment.app
-     id = "${var.project}-ip"
-   }
-   import {
-     to = aws_budgets_budget.monthly
-     id = "${var.expected_account_id}:${var.project}-monthly"
-   }
+2. Look up the IDs that AWS made, in Git Bash or WSL. The two cost anomaly lookups are paid requests (0.01 USD each).
+   ```bash
+   bash scripts/recovery-ids.sh workout-personal > imports-ids.local.tf
    ```
-2. Run `terraform init "-backend-config=state.tfbackend"` and `terraform plan "-out=import.tfplan"`. The expected result is `4 to import, 3 to add, 0 to change, 0 to destroy`. If it differs, do not apply.
-3. In the Lightsail console, go to Account → SSH keys and delete `workout-memo-deploy` in the Seoul region. The running instance is not affected.
-4. After `terraform apply import.tfplan`, check that `terraform plan` shows "No changes".
-5. Delete `imports.local.tf` and `import.tfplan`.
-6. The new SSH key is not on the server yet. Add it to the server's `authorized_keys` with section 5.
+   The file holds the alert email addresses. Do not commit or paste it.
+3. If the script or the plan says that something does not exist or that access is denied, check it in the console with an admin sign-in. Do not guess, because a denied lookup looks the same whether or not the resource exists.
+   - **It does not exist** (merged but never applied): delete its `import` block from `imports.local.tf`. For a part the script looks up, also add `--skip dnssec`, `guardduty`, `security-alerts` or `cost` (joined with commas) to the command in step 2.
+   - **It exists**: fix the permission first (usually the bootstrap has to be run again, section 1-2, step 3), then repeat step 2.
+   - For DNSSEC, look at Route 53 → Hosted zones → the domain → DNSSEC signing. Skip it only if signing is off.
+4. Plan:
+   ```powershell
+   terraform init "-backend-config=state.tfbackend"
+   terraform plan "-out=import.tfplan"
+   ```
+5. Compare the plan with these rules, not with a number, because the counts change with every app. If one is broken, do not apply.
+   - Every `will be created` line is in the table of 4-2.
+   - There is no `will be destroyed` and no `must be replaced`.
+   - Every `will be updated in-place` line has a reason you know. Email subscriptions show one after an import. A resource also shows one when a merged change to it was not applied yet. Anything else means that AWS differs from the code; find out why first.
+6. In the Lightsail console, go to Account → SSH keys and delete `workout-memo-deploy` in the Seoul region. The running instance is not affected.
+7. After `terraform apply import.tfplan`, check that `terraform plan` shows "No changes".
+8. Delete `imports.local.tf`, `imports-ids.local.tf` and `import.tfplan`.
+9. If this PC's SSH key is not on the server yet, add it with section 5.
+
+If the state bucket itself is gone, delete the `module.terraform_state` blocks from `imports.local.tf` as well, and do steps 4 to 7 in the local copy of 3-2.
+
+### 4-4. Check the list without a lost state
+
+This plan starts from an empty local state, so it does not read, lock or write the real one. Never run `apply` in the copy.
+
+1. Copy the repo's `.tf` files, `.terraform.lock.hcl`, `apps.json`, `user-data.sh`, `modules/` and `iam-policies/` to a new folder outside the repo.
+2. In the copy, create `backend_override.tf` with `terraform { backend "local" {} }` (three lines: the outer block, the inner block, the closing brace), and add the two import files of 4-3, steps 1 to 3.
+3. Run `terraform init` and `terraform plan "-var-file=<path of the real terraform.tfvars>"`, and compare it with 4-3, step 5.
+4. Delete the folder. The plan output and the ID file hold personal values.
+
+Last checked on 2026-12-30 (#194): `162 to import, 60 to add, 6 to change, 0 to destroy`. Of the 60, 9 are in the first four rows of 4-2. The two cost anomaly items were left out on purpose, because their lookup costs money. The other 49 belong to merged parts that were not found in AWS, or that the Terraform user could not read, on that day (4-3, step 3).
 
 ## 5. Add a new PC's SSH key to the server
 

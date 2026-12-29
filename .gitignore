@@ -21,3 +21,4 @@ coverage/
 # --- project ---
 *.tfvars
 *.tfbackend
+imports*.local.tf
