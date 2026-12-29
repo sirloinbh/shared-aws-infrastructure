@@ -3,5 +3,8 @@ aws_profile         = "workout-personal"
 expected_account_id = "000000000000"
 allowed_cidrs       = ["203.0.113.10/32"]
 budget_emails       = ["you@example.com"]
+# These two must match the running instance (docs/operations.md section 1-4). Change them only as a step of section 11 or 13.
+instance_name = "sirloinbh-apps"
+bundle_id     = "small_3_0"
 # The one address study-log sends review reminders from and to (docs/operations.md section 10).
 study_log_mail_address = "you@example.com"
