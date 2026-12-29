@@ -2,6 +2,7 @@
 # Creates and rotates the access key of a server IAM user (sirloinbh-apps-*) and writes it into the
 # server's .env over SSH (#138). Steps are in docs/operations.md sections 10 and 10-2.
 # Run it on the owner's PC, not on the server and not in CloudShell.
+# Supported shells: bash on Linux or WSL, and Git Bash on Windows (from PowerShell, start it in Git Bash).
 #
 #   scripts/server-key.sh create     <user-suffix> <server-env-path> [options]
 #   scripts/server-key.sh rotate     <user-suffix> <server-env-path> [options]
@@ -167,7 +168,9 @@ else
 fi
 
 if [ -z "$SSH_HOST" ]; then
-  SSH_HOST=$(aws ssm get-parameter --name "$IP_PARAMETER" --region "$REGION" --profile "$PROFILE" \
+  # Git Bash rewrites an argument that starts with / into a Windows path for a native program such as aws, so
+  # that is switched off for this one call (#192). Other shells ignore the variable.
+  SSH_HOST=$(MSYS_NO_PATHCONV=1 aws ssm get-parameter --name "$IP_PARAMETER" --region "$REGION" --profile "$PROFILE" \
     --query Parameter.Value --output text) || fail "cannot read $IP_PARAMETER; pass --ssh-host"
 fi
 [[ "$SSH_HOST" =~ ^[A-Za-z0-9.:-]+$ ]] || fail "the server address has unexpected characters"
