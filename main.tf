@@ -25,10 +25,15 @@ resource "aws_lightsail_key_pair" "deploy" {
   name       = "${var.project}-deploy"
   public_key = file(pathexpand(var.ssh_public_key_path))
   depends_on = [terraform_data.account_guard]
+  lifecycle {
+    # Each PC has its own key file (docs/operations.md section 1-3). The registered key is only used when an
+    # instance is first built, so another PC's file must not replace it (#193).
+    ignore_changes = [public_key]
+  }
 }
 
 resource "aws_lightsail_instance" "app" {
-  name              = coalesce(var.instance_name, "${var.project}-app")
+  name              = var.instance_name
   availability_zone = "${var.region}a"
   blueprint_id      = "ubuntu_24_04"
   bundle_id         = var.bundle_id
@@ -45,12 +50,19 @@ resource "aws_lightsail_instance" "app" {
   lifecycle {
     # user_data only runs at first boot; changing it would replace the instance and its data.
     ignore_changes = [user_data]
+    # Holds every app and database. A plan that would replace it stops with an error (#193);
+    # to resize or recover, see docs/operations.md sections 11 and 13.
+    prevent_destroy = true
   }
 }
 
 resource "aws_lightsail_static_ip" "app" {
   name       = "${var.project}-ip"
   depends_on = [terraform_data.account_guard]
+  lifecycle {
+    # A new static IP is a new public address (#193).
+    prevent_destroy = true
+  }
 }
 
 resource "aws_lightsail_static_ip_attachment" "app" {

@@ -50,6 +50,10 @@ resource "aws_kms_key" "dnssec" {
     ]
   })
   depends_on = [terraform_data.account_guard, aws_iam_policy.terraform["terraform-route53-dns"]]
+  lifecycle {
+    # Deleting this key while the DS record exists makes the whole domain fail to resolve (#193, section 25).
+    prevent_destroy = true
+  }
 }
 
 resource "aws_route53_key_signing_key" "root" {

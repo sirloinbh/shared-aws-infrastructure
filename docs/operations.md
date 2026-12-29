@@ -121,7 +121,7 @@ Do not leave key values in the repo, chat, or issues. When the AWS CLI asks on i
 
 ### 1-3. SSH key
 
-Create one per PC, only for this server. Keep the private key only on that PC.
+Create one per PC, only for this server. Keep the private key only on that PC. If the server already exists, the new key does not reach it through Terraform: the registered key pair keeps the key it was made with (`ignore_changes`, #193). Add the new public key to the server with section 5.
 
 ```powershell
 New-Item -ItemType Directory -Force "$HOME\.ssh" | Out-Null
@@ -139,6 +139,7 @@ Copy `terraform.tfvars.example` to `terraform.tfvars` and fill in the values. Th
 - `expected_account_id`: the plan fails if the credentials belong to another account.
 - `allowed_cidrs`: for example `["1.2.3.4/32"]`. Check your current public IP at `https://checkip.amazonaws.com`. If the server already exists, look at the current rules (`aws lightsail get-instance-port-states`) and match them.
 - `budget_emails`
+- `instance_name` and `bundle_id`: the name and plan of the **running** instance (now `sirloinbh-apps` and `small_3_0`, which are also the defaults). Check them with `aws lightsail get-instances --profile workout-personal --query "instances[].{name:name,bundle:bundleId}" --output table`. Another value makes Terraform want to replace the server; since #193 the plan then stops with `Instance cannot be destroyed`. If you see that error, correct these two values, do not remove the guard.
 
 Copy `state.tfbackend.example` to `state.tfbackend` (also excluded from git) and fill in `bucket` (the `state_bucket` output, `sirloinbh-terraform-state-<account ID>`) and `profile` (the same as `aws_profile`). `terraform init` reads it to find the remote state (section 3).
 
@@ -155,7 +156,7 @@ terraform output                      # static_ip, ssh, app_urls, server_ip_para
 
 - What gets created: the SSH key registration, the instance, the static IP and its attachment, the firewall (ports 22 and 80 open only to the allowed IPs, 443 open to everyone, #132), the monthly budget alert, the S3 buckets for DB dump copies and study-log files, the S3 bucket for the Terraform state (#63), the app subdomain records, five IAM users for the server (section 10), the uptime alert topic and two alarms (section 8), and the Terraform user's own `terraform-*` policies (section 1-2, #79).
 - In a new account the state bucket does not exist yet, so `terraform init` with the backend fails. Create the bucket first as in 3-2.
-- If the plan has a replacement (`-/+`) or a deletion, do not apply. Recreating the static IP changes the public address.
+- If the plan has a replacement (`-/+`) or a deletion, do not apply. Recreating the static IP changes the public address. The instance, the static IP and the DNSSEC KMS key have `prevent_destroy` (#193), so a plan that would delete or replace one of them stops with an error.
 - `user-data.sh` runs on the first boot. Lightsail runs user_data with `/bin/sh`, so an sh wrapper writes and runs a bash script (`/usr/local/sbin/server-init`). It sets up only the host baseline: the time zone, 2GB of swap, Docker and Compose, and the Docker log limits. It takes a few minutes. Apps, the proxy, certificates, the shared `.env`, and timers are not set up; a lost server comes back from a snapshot (section 13).
 - `user_data` runs only on the first boot. Changing it does not recreate the existing instance (`ignore_changes`).
 
@@ -164,7 +165,7 @@ terraform output                      # static_ip, ssh, app_urls, server_ip_para
 - The state lives in the S3 bucket `sirloinbh-terraform-state-<account ID>` (`state_bucket` output) under the key `shared-aws-infrastructure/terraform.tfstate` (#63). `versions.tf` has the `backend "s3"` block; the bucket name and the profile come from the git-ignored `state.tfbackend` (1-4).
 - Every plan and apply takes a lock: a `terraform.tfstate.tflock` object next to the state (`use_lockfile`, Terraform 1.10 or later). A second run at the same time stops with "Error acquiring the state lock". Wait for the other run. Only if a run was killed and no other run is going, remove the lock with `terraform force-unlock <lock ID from the error>`.
 - Nothing has to be copied after an apply. Back up only `terraform.tfvars` and `state.tfbackend` outside the repo when you change them (they hold personal values, not the state). Avoid folders that sync to the cloud, such as OneDrive.
-- On another PC: clone the repo, put `terraform.tfvars` and `state.tfbackend` in this folder, then `terraform init "-backend-config=state.tfbackend"` and `terraform plan` must show "No changes".
+- On another PC: clone the repo, put `terraform.tfvars` and `state.tfbackend` in this folder, then `terraform init "-backend-config=state.tfbackend"` and `terraform plan` must show "No changes" (or only changes that are merged and not applied yet). That PC's own SSH key file (1-3) must exist, but a different key does not change the plan (#193); add it to the server with section 5.
 - Raising the provider version saves the state in a new format that cannot be undone. Merge the version-change PR first, then apply.
 
 ### 3-1. First move from the local state (once)
@@ -261,7 +262,7 @@ aws lightsail get-instance-port-states @p --instance-name sirloinbh-apps --outpu
    ```hcl
    import {
      to = aws_lightsail_instance.app
-     id = "${var.project}-app"
+     id = var.instance_name
    }
    import {
      to = aws_lightsail_static_ip.app
@@ -356,7 +357,7 @@ The server judges its own signals and sends two numbers to CloudWatch (project-s
 
 Running `terraform destroy` deletes the instance, static IP, firewall, and budget, and the DB and dumps inside the server go with them. Bring the backups you need to your PC first (the app repo doc). Automatic snapshots can remain after the instance is deleted and may keep costing money, so check them in the Lightsail console.
 
-Every S3 bucket comes from `modules/private_bucket`, which has `prevent_destroy` (#63, #80), so `terraform destroy` stops with an error while the buckets are in the configuration. For a full teardown, first remove that line from `modules/private_bucket/main.tf` in a local, uncommitted copy, and empty the buckets you no longer need. Also move the state back to a local file first (remove the `backend` block in the same copy, then `terraform init -migrate-state`), or the destroy deletes the bucket that holds the state it is writing to.
+Every S3 bucket comes from `modules/private_bucket`, which has `prevent_destroy` (#63, #80), so `terraform destroy` stops with an error while the buckets are in the configuration. The instance, the static IP (`main.tf`) and the DNSSEC KMS key (`dnssec.tf`) have the same guard (#193). For a full teardown, first remove those `prevent_destroy` lines from `modules/private_bucket/main.tf`, `main.tf` and `dnssec.tf` in a local, uncommitted copy (for the KMS key, first follow "Undo" in section 25), and empty the buckets you no longer need. Also move the state back to a local file first (remove the `backend` block in the same copy, then `terraform init -migrate-state`), or the destroy deletes the bucket that holds the state it is writing to.
 
 ## 10. Creating the server keys (#7, #8)
 
@@ -443,7 +444,7 @@ The keys are long-lived and Terraform does not track them, so their age is check
 
 ## 11. Resize the server (from a snapshot)
 
-Lightsail cannot change a running instance's plan. Changing `bundle_id` alone makes Terraform replace the instance with a new one that has only the `user-data.sh` host baseline (no apps), and the DB on it is lost. Resize by building a new instance from a snapshot, then point Terraform at it. Done on 2026-11-15 from 1 GB (`micro_3_0`) to 2 GB (`small_3_0`) (#38, project-standards#564).
+Lightsail cannot change a running instance's plan. Changing `bundle_id` alone asks Terraform for a new instance that has only the `user-data.sh` host baseline (no apps) and none of the DB, so `prevent_destroy` stops that plan with an error (#193). Resize by building a new instance from a snapshot, then point Terraform at it. Done on 2026-11-15 from 1 GB (`micro_3_0`) to 2 GB (`small_3_0`) (#38, project-standards#564).
 
 1. Note the time. The state bucket keeps the state from before the resize, and 3-3 brings it back if a step below goes wrong.
 2. Snapshot: `aws lightsail create-instance-snapshot --instance-name <old> --instance-snapshot-name <old>-resize-<date>`, and wait until `get-instance-snapshot` says `available` (about 3 minutes for 1 GB). The app keeps running.
@@ -459,6 +460,7 @@ Lightsail cannot change a running instance's plan. Changing `bundle_id` alone ma
    terraform plan    # must be 1 to add (the firewall rule, same values), 0 to change, 0 to destroy
    terraform apply
    ```
+   `prevent_destroy` does not block these steps: `state rm` only forgets the old instance, and nothing is destroyed. Afterwards, change the defaults of the two variables in `variables.tf` and the values in `terraform.tfvars.example` and 1-4 in a PR.
    `aws_lightsail_instance_public_ports` cannot be imported, so apply adds it again with the same rules.
 8. After about a week without problems, delete the stopped old instance and the manual snapshot (`aws lightsail delete-instance`, `delete-instance-snapshot`). The old instance's automatic snapshots stay until deleted and cost money.
 
