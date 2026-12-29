@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local test of the key write in server-key.sh (#190): run with `bash scripts/test-server-key.sh`.
+# Local test of the key write (#190) and the address lookup (#192) in server-key.sh: run with `bash scripts/test-server-key.sh`.
 # It runs the real script with a fake `aws` and a fake `ssh` first in PATH, so no AWS or server call is made.
 # The fake ssh runs the real remote scripts on a temp file. The keys below are made up.
 # CI does not run it (the shared CI has no test step); `bash -n` still checks its syntax.
@@ -21,6 +21,12 @@ case "$2" in
   list-access-keys) printf '%s\tActive\n' "$OLD_ID" ;;
   create-access-key) printf '%s\tfake-value\n' "$NEW_ID" ;;
   delete-access-key | update-access-key) ;;
+  get-parameter)
+    # This fake is a bash script, so Git Bash does not rewrite its arguments as it does for the real aws.
+    # Pass the name through git, a native program there, to see what a native program receives (#192).
+    name=$(git config --default "$4" --get no.such-key-192)
+    [ "$name" = /sirloinbh/shared/server-static-ip ] || { echo "ParameterNotFound: $name" >&2; exit 254; }
+    echo looked-up.invalid ;;
   *) echo "unexpected aws call: $*" >&2; exit 99 ;;
 esac
 FAKE
@@ -48,12 +54,13 @@ touch "$work/key"
 
 # check <mode> <expected exit> <new key in the file: yes|no> <new key deleted: yes|no> <expected text> [text that must not appear]
 check() {
-  local mode=$1 out rc in_file=no deleted=no problem=""
+  local mode=$1 out rc in_file=no deleted=no problem="" host=(--ssh-host server.invalid)
+  [ "$mode" != lookup ] || host=()
   export MODE=$mode CALLS="$work/$mode.calls" ENV_FILE="$work/$mode.env"
   printf 'KEEP=1\nCERTBOT_AWS_ACCESS_KEY_ID=%s\nCERTBOT_AWS_SECRET_ACCESS_KEY=old-value\n' "$OLD_ID" > "$ENV_FILE"
   [ "$mode" != failbefore-nofile ] || rm "$ENV_FILE"
   out=$(PATH="$work/bin:$PATH" SERVER_KEY_CHECK_WAIT=0 bash "$script" rotate certbot "$ENV_FILE" \
-    --deactivate-old --profile fake-profile --ssh-host server.invalid --ssh-key "$work/key" 2>&1); rc=$?
+    --deactivate-old --profile fake-profile "${host[@]}" --ssh-key "$work/key" 2>&1); rc=$?
   if [ -f "$ENV_FILE" ] && grep -q "^CERTBOT_AWS_ACCESS_KEY_ID=$NEW_ID\$" "$ENV_FILE"; then in_file=yes; fi
   if grep -q "delete-access-key.*$NEW_ID" "$CALLS"; then deleted=yes; fi
   [ "$rc" = "$2" ] || problem+=" exit=$rc"
@@ -83,6 +90,7 @@ start unreadable         1 no  no  "UNKNOWN whether" "nothing changed"
 start failbefore         1 no  yes "nothing changed"
 start failbefore-nofile  1 no  yes "nothing changed"
 start dropbefore         1 no  yes "nothing changed"
+start lookup             0 yes no  "OK WRITTEN"
 start noconnect          1 no  no  "no key was made"
 wait
 status=0
@@ -90,5 +98,6 @@ for mode in "${modes[@]}"; do
   cat "$work/$mode.result"
   grep -qx "ok   $mode" "$work/$mode.result" || status=1
 done
+if ! grep -q '^ssh write .*@looked-up.invalid$' "$work/lookup.calls"; then echo "FAIL lookup did not use the looked-up address"; status=1; fi
 if grep -q create-access-key "$work/noconnect.calls"; then echo "FAIL noconnect made a key"; status=1; fi
 exit $status
