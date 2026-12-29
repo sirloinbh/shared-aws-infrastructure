@@ -24,7 +24,7 @@ case "$2" in
   get-parameter)
     # This fake is a bash script, so Git Bash does not rewrite its arguments as it does for the real aws.
     # Pass the name through git, a native program there, to see what a native program receives (#192).
-    name=$(git config --default "$4" --get no.such-key-192)
+    name=$(cd "$(dirname "$CALLS")" && git config --default "$4" --get no.such-key-192)
     [ "$name" = /sirloinbh/shared/server-static-ip ] || { echo "ParameterNotFound: $name" >&2; exit 254; }
     echo looked-up.invalid ;;
   *) echo "unexpected aws call: $*" >&2; exit 99 ;;
