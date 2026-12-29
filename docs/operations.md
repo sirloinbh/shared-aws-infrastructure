@@ -293,7 +293,7 @@ This plan starts from an empty local state, so it does not read, lock or write t
 3. Run `terraform init` and `terraform plan "-var-file=<path of the real terraform.tfvars>"`, and compare it with 4-3, step 5.
 4. Delete the folder. The plan output and the ID file hold personal values.
 
-Last checked on 2026-12-30 (#194): `162 to import, 60 to add, 6 to change, 0 to destroy`. Of the 60, 9 are in the first four rows of 4-2. The two cost anomaly items were left out on purpose, because their lookup costs money. The other 49 belong to parts that were merged but not applied yet on that day.
+Last checked on 2026-12-30 (#194): `162 to import, 60 to add, 6 to change, 0 to destroy`. Of the 60, 9 are in the first four rows of 4-2. The two cost anomaly items were left out on purpose, because their lookup costs money. The other 49 belong to merged parts that were not found in AWS, or that the Terraform user could not read, on that day (4-3, step 3).
 
 ## 5. Add a new PC's SSH key to the server
 
