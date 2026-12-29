@@ -293,7 +293,7 @@ If you can connect with an existing key, add it to `authorized_keys` from that P
    echo '<new public key, one line>' >> ~/.ssh/authorized_keys
    tail -n 2 ~/.ssh/authorized_keys
    ```
-3. Edit the SSH rule again → uncheck **Allow Lightsail browser SSH** → Save. This setting does not show up in the Terraform plan, so check it yourself.
+3. Edit the SSH rule again → uncheck **Allow Lightsail browser SSH** → Save. If the setting stays on, SSH is open beyond `allowed_cidrs`, and the next `terraform plan` shows a replacement of `aws_lightsail_instance_public_ports.app`. Do not apply that plan; remove the leftover aliases as in section 6. Check it yourself now:
    ```powershell
    aws lightsail get-instance-port-states --profile workout-personal --instance-name sirloinbh-apps --query "portStates[].{port:fromPort,aliases:join(',',cidrListAliases)}" --output table   # aliases must be empty
    ```
@@ -310,7 +310,7 @@ The server's static IP is also stored in the SSM parameter `/sirloinbh/shared/se
 - **Browser**: `https://<app>.daysofme.com` from any network (#132); `http://<static_ip>` opens only from the allowed IPs.
 - **SSH**: `ssh -i ~/.ssh/workout-memo-lightsail ubuntu@<static_ip>`
 - **SSH tunnel** (encrypted transport): run `ssh -i ~/.ssh/workout-memo-lightsail -L 8101:127.0.0.1:8101 ubuntu@<static_ip>`, then open `http://localhost:8101`. Use it when the shared proxy (`https://workout-memo.daysofme.com`) is down.
-- **Do not use the Lightsail console's "Connect using SSH" (browser SSH).** It adds the `lightsail-connect` and `lightsail-connect-ipv6` ranges to port 22, which opens SSH beyond `allowed_cidrs`, and the next `terraform plan` then wants to replace the firewall. If they appear, remove them without Terraform: re-send the current rules with `aws lightsail put-instance-public-ports` and leave out `cidrListAliases`, then confirm `terraform plan` reports "No changes" (#43).
+- **Do not use the Lightsail console's "Connect using SSH" (browser SSH).** The one exception is section 5, when the only SSH key is lost, and it ends with switching browser SSH off again. It adds the `lightsail-connect` and `lightsail-connect-ipv6` ranges to port 22, which opens SSH beyond `allowed_cidrs`, and the next `terraform plan` then wants to replace the firewall. If they appear, remove them without Terraform: re-send the current rules with `aws lightsail put-instance-public-ports` and leave out `cidrListAliases`, then confirm `terraform plan` reports "No changes" (#43).
 
 ## 7. Change the allowed IPs
 
@@ -355,7 +355,7 @@ The server judges its own signals and sends two numbers to CloudWatch (project-s
 
 ## 9. Teardown
 
-Running `terraform destroy` deletes the instance, static IP, firewall, and budget, and the DB and dumps inside the server go with them. Bring the backups you need to your PC first (the app repo doc). Automatic snapshots can remain after the instance is deleted and may keep costing money, so check them in the Lightsail console.
+Running `terraform destroy` deletes the instance, static IP, firewall, and budget, and the DB and dumps inside the server go with them. Bring the backups you need to your PC first (the app repo doc). The automatic snapshots are deleted together with the instance. If you may ever need the server again, copy one to a manual snapshot first and check that it is `available` (section 13-1). Manual snapshots stay after the teardown and keep costing money until you delete them.
 
 Every S3 bucket comes from `modules/private_bucket`, which has `prevent_destroy` (#63, #80), so `terraform destroy` stops with an error while the buckets are in the configuration. The instance, the static IP (`main.tf`) and the DNSSEC KMS key (`dnssec.tf`) have the same guard (#193). For a full teardown, first remove those `prevent_destroy` lines from `modules/private_bucket/main.tf`, `main.tf` and `dnssec.tf` in a local, uncommitted copy (for the KMS key, first follow "Undo" in section 25), and empty the buckets you no longer need. Also move the state back to a local file first (remove the `backend` block in the same copy, then `terraform init -migrate-state`), or the destroy deletes the bucket that holds the state it is writing to.
 
@@ -462,7 +462,7 @@ Lightsail cannot change a running instance's plan. Changing `bundle_id` alone as
    ```
    `prevent_destroy` does not block these steps: `state rm` only forgets the old instance, and nothing is destroyed. Afterwards, change the defaults of the two variables in `variables.tf` and the values in `terraform.tfvars.example` and 1-4 in a PR.
    `aws_lightsail_instance_public_ports` cannot be imported, so apply adds it again with the same rules.
-8. After about a week without problems, delete the stopped old instance and the manual snapshot (`aws lightsail delete-instance`, `delete-instance-snapshot`). The old instance's automatic snapshots stay until deleted and cost money.
+8. After about a week without problems, delete the stopped old instance. **First keep a restore point (section 13-1)**: deleting the instance also deletes all its automatic snapshots. Only when a manual snapshot of the old instance is `available`, run `aws lightsail delete-instance --instance-name <old>`. Delete the manual snapshots (`delete-instance-snapshot`) only after the new instance has automatic snapshots of its own that you trust, for example a full week of them; until then they are the only way back to the old server.
 
 ## 12. Study notes wiki (develop-skill#103)
 
@@ -501,17 +501,41 @@ The Lightsail snapshot is the only recovery path for the whole server (user deci
    ```powershell
    aws lightsail get-auto-snapshots --profile workout-personal --resource-name <old> --query "autoSnapshots[].{date:date,status:status}" --output table
    ```
-   A manual snapshot (`get-instance-snapshots`) also works. Take one before any risky server change: `aws lightsail create-instance-snapshot --instance-name <old> --instance-snapshot-name <old>-<date>`.
+   These exist only while `<old>` exists: deleting an instance deletes its automatic snapshots, so do not delete `<old>` before step 7. A manual snapshot (`get-instance-snapshots`) also works, and it stays when the instance is gone. Take one before any risky server change: `aws lightsail create-instance-snapshot --instance-name <old> --instance-snapshot-name <old>-<date>`.
 3. Build a new instance with a **new name** from it. From an automatic snapshot:
    ```powershell
    aws lightsail create-instances-from-snapshot --profile workout-personal --instance-names <new> --availability-zone ap-northeast-2a --source-instance-name <old> --restore-date <YYYY-MM-DD> --bundle-id <bundle> --key-pair-name workout-memo-deploy --ip-address-type ipv4 --add-ons 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=18:00}' --tags key=Project,value=workout-memo
    ```
    From a manual snapshot, use `--instance-snapshot-name <snapshot>` instead of `--source-instance-name` and `--restore-date`.
 4. Do steps 4-7 of section 11: close the default firewall, move the static IP, check `https://<app>.<root_domain>/api/health` for every app in `apps.json`, stop the old instance if it still runs, and point Terraform at the new instance (`instance_name` in `terraform.tfvars`, `state rm`, `import`, a plan with 1 to add, 0 to change, 0 to destroy).
-5. Data written after the snapshot is not on the new instance. If an app needs it, restore that app's latest off-server dump from S3 `sirloinbh-db-backups-<account ID>` with the app repo's backup restore steps.
-6. Delete the old instance and manual snapshots you no longer need after about a week, as in section 11 step 8.
+5. **Check the restored access keys.** `/api/health` does not use them. A key that was rotated after the snapshot (section 10-2) may be deactivated or deleted in IAM, and the restored `.env` files still hold it, so backups, SSM reads and certificate renewal would fail later.
+   1. On the new instance, list the key IDs in the `.env` files (an ID is not secret; the pattern leaves the secret lines out):
+      ```bash
+      sudo sh -c "grep -HE '^[A-Z_]*ACCESS_KEY_ID=' /opt/*/.env"
+      ```
+   2. On your PC, list the keys in IAM with the loop in section 10-2 (it uses `aws iam list-access-keys`). Every ID from the server must be there and `Active`, under the user that the table in section 10 names for that variable.
+   3. For each ID that is missing or `Inactive`, write a new key: `bash scripts/server-key.sh rotate <user suffix> <server .env path> --profile workout-personal` (`create` if the user has no key left). If the user already has two keys, the script stops: first delete the `Inactive` one (if both are `Active`, deactivate and delete the older one). Then recreate the app container with that app's deploy script. The user's other key was only on the old server, so deactivate it, and delete it a day later (section 10-2, steps 4 and 5).
+   4. Run one backup (section 10, step 3), one SSM read (section 10, step 4) and a certificate renewal dry run with `cert.sh` (project-standards `docs/server-proxy.md`). All three must succeed.
+6. Data written after the snapshot is not on the new instance. If an app needs it, restore that app's latest off-server dump from S3 `sirloinbh-db-backups-<account ID>` with the app repo's backup restore steps.
+7. After about a week without problems, delete the old instance, as in section 11 step 8: keep a restore point first (13-1), because the old instance's automatic snapshots are deleted with it.
 
-If no snapshot is left (for example, the instance and its snapshots were deleted), there is no scripted rebuild: build a server with `terraform apply`, then install each app with its own repo's deploy docs and restore the databases from the S3 dumps.
+If no snapshot is left (for example, the instance was deleted, its automatic snapshots went with it, and there was no manual one), there is no scripted rebuild: build a server with `terraform apply`, then install each app with its own repo's deploy docs and restore the databases from the S3 dumps.
+
+### 13-1. Keep a restore point before you delete an instance (#195)
+
+Lightsail deletes the automatic snapshots of an instance together with the instance. Only manual snapshots stay ([AWS: automatic snapshots](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-configuring-automatic-snapshots.html)). So before **every** instance deletion (sections 9, 11 and 13), copy an automatic snapshot to a manual one:
+
+```powershell
+$p = "--profile","workout-personal","--region","ap-northeast-2"
+aws lightsail get-auto-snapshots @p --resource-name <old> --query "autoSnapshots[].{date:date,status:status}" --output table
+aws lightsail copy-snapshot @p --source-region ap-northeast-2 --source-resource-name <old> --restore-date <YYYY-MM-DD> --target-snapshot-name <old>-keep-<YYYY-MM-DD>
+aws lightsail get-instance-snapshot @p --instance-snapshot-name <old>-keep-<YYYY-MM-DD> --query "instanceSnapshot.{state:state,progress:progress}" --output table
+```
+
+- Pick a date on which the server was healthy, not simply the newest one. Copy more than one date if you are not sure.
+- Repeat the last command until `state` is `available`. If the copy is missing, `pending` or `error`, do not delete the instance.
+- If the instance has no automatic snapshot, make a manual one with `aws lightsail create-instance-snapshot` (section 11, step 2) and check it the same way.
+- A manual snapshot costs $0.05 per GB a month until you delete it.
 
 ## 14. Audit trail (CloudTrail, #102)
 
