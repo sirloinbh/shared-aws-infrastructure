@@ -451,6 +451,7 @@ The keys are long-lived and Terraform does not track them, so their age is check
   4. Deactivate the old key: `bash scripts/server-key.sh deactivate <user suffix> <old access key ID> --profile workout-personal` (the script printed the exact line). Wait a day for failures.
   5. Delete the old key: `bash scripts/server-key.sh delete <user suffix> <old access key ID> --profile workout-personal` (it refuses a key that is still Active). If something fails after step 4, make the old key active again (console, or `aws iam update-access-key --status Active`), fix the cause, and repeat.
   6. Remove the `.env.bak.*` backups on the server (they hold the old secret).
+- **The script checks the file first** (#191), before it makes a key, because several users share the names `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. `rotate` goes on only if the file holds this user's current key ID, and `create` only if the variable is missing or empty. Otherwise it stops with `no key was made`: check the path. `--overwrite` skips the check; use it only when you know that the ID in the file is dead (section 13).
 - **If the connection drops while the script writes** (#190): the server file may already hold the new key, so the script reconnects and looks for the new key ID in it. If the ID is there, the run counts as done. If it is provably not there, the script deletes the new key and says "nothing changed". If it cannot look, it keeps the key, says `UNKNOWN`, and prints the check, restore and delete commands: run the check first, and delete the new key only when the check ran and did not find the ID. A server that cannot be reached at the start stops the script before a key is made.
 
 ## 11. Resize the server (from a snapshot)
@@ -512,7 +513,7 @@ The Lightsail snapshot is the only recovery path for the whole server (user deci
       sudo sh -c "grep -HE '^[A-Z_]*ACCESS_KEY_ID=' /opt/*/.env"
       ```
    2. On your PC, list the keys in IAM with the loop in section 10-2 (it uses `aws iam list-access-keys`). Every ID from the server must be there and `Active`, under the user that the table in section 10 names for that variable.
-   3. For each ID that is missing or `Inactive`, write a new key: `bash scripts/server-key.sh rotate <user suffix> <server .env path> --profile workout-personal` (`create` if the user has no key left). If the user already has two keys, the script stops: first delete the `Inactive` one (if both are `Active`, deactivate and delete the older one). Then recreate the app container with that app's deploy script. The user's other key was only on the old server, so deactivate it, and delete it a day later (section 10-2, steps 4 and 5).
+   3. For each ID that is missing or `Inactive`, write a new key: `bash scripts/server-key.sh rotate <user suffix> <server .env path> --profile workout-personal` (`create` if the user has no key left). If the script says that the file holds another key ID, add `--overwrite`: here the ID in the restored file is known to be dead (#191). If the user already has two keys, the script stops: first delete the `Inactive` one (if both are `Active`, deactivate and delete the older one). Then recreate the app container with that app's deploy script. The user's other key was only on the old server, so deactivate it, and delete it a day later (section 10-2, steps 4 and 5).
    4. Run one backup (section 10, step 3), one SSM read (section 10, step 4) and a certificate renewal dry run with `cert.sh` (project-standards `docs/server-proxy.md`). All three must succeed.
 6. Data written after the snapshot is not on the new instance. If an app needs it, restore that app's latest off-server dump from S3 `sirloinbh-db-backups-<account ID>` with the app repo's backup restore steps.
 7. After about a week without problems, delete the old instance, as in section 11 step 8: keep a restore point first (13-1), because the old instance's automatic snapshots are deleted with it.
@@ -645,6 +646,17 @@ life-journal lets the owner attach photos to bucket-list items (life-journal#29,
 - **Shared parameters**: Terraform does not know which `/sirloinbh/shared/<name>` parameters an app needs (they are tagged in each app's `.env.example`). Until you list them in `app_secret_shared_names` in `terraform.tfvars` (for example `{ "health-log" = ["anthropic-api-key"] }`), every user may read all of `/sirloinbh/shared/*`; that is the remaining exposure. An app that is listed can read only those names.
 - **Order (user steps marked)**: merge; plan and show the user (expect 16 users, 16 inline policies and 16 `deny-outside-server-ip` policies, `0 to change`, `0 to destroy`); **[User]** apply only with the user's OK.
 - **Keys (user steps)**: `bash scripts/server-key.sh create secrets-<name> /opt/<app>/.env --profile workout-personal` writes `SECRETS_AWS_ACCESS_KEY_ID` and `SECRETS_AWS_SECRET_ACCESS_KEY` into that app's own server `.env` (today the single shared key is in `/opt/project-standards/.env`). Rotation follows section 10-2 with the user suffix `secrets-<name>`.
+- **Retire an app (user steps, #200)**: delete the app's key before the apply that removes its name from `secretApps`. Terraform did not make the key, so IAM refuses to delete a user that still has one.
+  1. Stop the app on the server, so nothing reads with the key any more.
+  2. Find the key ID, deactivate the key, and delete it a day later if nothing failed. Do this for every ID in the list (at most two):
+     ```bash
+     aws iam list-access-keys --user-name sirloinbh-apps-secrets-<name> --profile workout-personal --query 'AccessKeyMetadata[].[AccessKeyId,Status]' --output text
+     bash scripts/server-key.sh deactivate secrets-<name> <access key ID> --profile workout-personal
+     bash scripts/server-key.sh delete secrets-<name> <access key ID> --profile workout-personal
+     ```
+  3. Plan. It destroys the user `secrets_app["<name>"]`, its policies `read-own-app-keys` and `deny-outside-server-ip`, and the app's DNS record if the name also left `apps`. Apply only if nothing else is destroyed. An app with its own files or mail user in a `.tf` file needs the same key steps for that user in the pull request that removes it.
+  - **If the apply already failed with `DeleteConflict`**: the user and its active key are still there, but the policy that limits the key to the server's IP may be gone. Do step 2 at once without the day of waiting, then plan and apply again.
+  - **Not chosen: `force_destroy` on the user.** Terraform would then delete the keys itself, but the provider also looks for the user's MFA devices, SSH keys, signing certificates and sign-in profile. The Terraform user has no right to that, so the boundary would need more IAM actions.
 - **App change (project-standards follow-up)**: `deploy/remote-deploy.sh` and `deploy/ssm-get.sh` must read the key of the app they deploy (from that app's `.env`) instead of the shared file. Until that ships, the per-app keys are created but unused and the shared reader keeps working.
 - **After every app uses its key**: delete `secrets.tf` and the shared key in a small PR, and remove `secrets-reader` from the server-IP list in `server-key-ip.tf`.
 - **Check (user step)**: with `secrets-health-log`'s key on the server, `aws ssm get-parameter --name /sirloinbh/life-journal/<name>` returns `AccessDenied`, its own path returns the value, and every app still starts with its secrets after the deploy.
@@ -721,3 +733,41 @@ Terraform cannot set or check root MFA, so the owner checks it by hand in the co
 
 - **CLI check not run**: the local profile is denied `iam:GetAccountSummary`. With an administrator identity, `aws iam get-account-summary` should show `AccountMFAEnabled: 1` and `AccountAccessKeysPresent: 0`, the same two facts as the screenshot.
 - **To check again (user step)**: console → IAM → Dashboard → Security recommendations, then IAM → Users → the "Console access" column. If a user needs console access later, turn on MFA for it at the same time. Add a row to the table with the date.
+
+## 28. Host patching (#213)
+
+Every app, shared-auth and the proxy share one Ubuntu server and one kernel. Security updates install by themselves, but a new kernel or C library (`libc6`) protects the server only after a reboot. **The reboot is a user step**; no agent and no timer does it.
+
+- **Installs by itself**: Ubuntu's security updates (`unattended-upgrades`). It does not reboot the server.
+- **Does not update by itself**: the apps and their images (each app's own deploy), and a new Ubuntu release.
+- **How you notice**: the server signal `server.reboot` fails when a reboot has been pending for more than 7 days, and the alert of section 8-1 mails its name. It works once the current `signals.sh` is on the server and the signals go to AWS (project-standards `docs/server-proxy.md`, "AWS alert path"). To look yourself (`server-ssh` opens the server):
+  ```bash
+  cat /var/run/reboot-required.pkgs   # the packages that wait; "No such file" means nothing waits
+  uname -r                            # the kernel that runs now
+  ```
+- **When**: within a week of the signal. All apps and the sign-in are down for some minutes. Not at these times (Seoul):
+
+  | Time | Why |
+  |---|---|
+  | 08:50 to 15:40 on trading days | mock-trading trades |
+  | 03:00 to 05:00 | Server snapshot (03:00), database backups (03:30), reports (04:00), restore checks (Sunday 04:30) |
+- **Before** [User]: last night's backups must have succeeded, and no deploy or backup may be running. The second command must print nothing.
+  ```bash
+  systemctl show '*-backup.service' -p Id,Result,ExecMainExitTimestamp
+  systemctl list-units '*-autodeploy.service' '*-backup.service' --state=activating --no-legend
+  docker ps --format '{{.Names}}' | sort > ~/containers-before-reboot.txt
+  systemctl list-timers --all --no-legend | awk '{print $(NF-1)}' | sort > ~/timers-before-reboot.txt
+  ```
+- **Reboot** [User]: `sudo reboot`. Connect again after about two minutes. If the server does not answer after 10 minutes, choose Reboot in the Lightsail console, and Stop and Start after 10 more; the static IP stays. The last way back is a snapshot (section 13).
+- **After** [User], two minutes after the first login:
+  ```bash
+  uname -r; ls /var/run/reboot-required   # a newer kernel (if one waited), and "No such file"
+  docker ps --format '{{.Names}}' | sort | diff ~/containers-before-reboot.txt - && echo same containers
+  docker ps --filter health=unhealthy --filter health=starting --format '{{.Names}} {{.Status}}'   # prints nothing
+  systemctl list-timers --all --no-legend | awk '{print $(NF-1)}' | sort | diff ~/timers-before-reboot.txt - && echo same timers
+  sudo bash /opt/project-standards/proxy/public-check.sh quick   # health of every app
+  sudo bash /opt/project-standards/proxy/signals.sh status       # server.reboot ok, nothing failing
+  ```
+  Then sign in at `https://auth.daysofme.com` and open one app.
+
+The first reboot with these steps, for the update that has waited since 2026-12-25, has its own owner card with more detail: sirloinbh/shared-security#109. The commands here come from that card and had not been run on the server when this section was written.
