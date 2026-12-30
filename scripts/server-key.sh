@@ -26,6 +26,13 @@
 #   --ssh-user <user>    Default: $SERVER_KEY_SSH_USER or ubuntu.
 #   --ssh-key <file>     Default: $SERVER_KEY_SSH_KEY or ~/.ssh/workout-memo-lightsail.
 #   --deactivate-old     rotate only, see above.
+#   --overwrite          create and rotate only: write even if the file holds another key id. Use it only when
+#                        you know that id is dead, for example after a snapshot restore (docs/operations.md
+#                        section 13). With a wrong path it breaks the app that owns the file.
+#
+# Before a key is made, the script looks at the ID variable in the server file (#191). rotate goes on only if
+# it holds the user's current key id, and create only if it is missing or empty. So a wrong path cannot
+# replace the key of another app that uses the same variable names.
 #
 # The secret key is never printed, never put on a command line, and never written to a local file: it goes
 # from the AWS CLI into a shell variable and through the stdin of ssh into the remote file. The remote file
@@ -50,6 +57,7 @@ SSH_USER="${SERVER_KEY_SSH_USER:-ubuntu}"
 SSH_KEY="${SERVER_KEY_SSH_KEY:-$HOME/.ssh/workout-memo-lightsail}"
 VARS=""
 DEACTIVATE_OLD=0
+OVERWRITE=0
 
 say() { printf 'OK %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
@@ -83,6 +91,7 @@ while [ $# -gt 0 ]; do
     --ssh-user) [ $# -ge 2 ] || fail "--ssh-user needs a value"; SSH_USER="$2"; shift 2 ;;
     --ssh-key) [ $# -ge 2 ] || fail "--ssh-key needs a value"; SSH_KEY="$2"; shift 2 ;;
     --deactivate-old) DEACTIVATE_OLD=1; shift ;;
+    --overwrite) OVERWRITE=1; shift ;;
     -h | --help) usage ;;
     --*) fail "unknown option: $1" ;;
     *) POSITIONAL+=("$1"); shift ;;
@@ -95,6 +104,7 @@ ARG2="${POSITIONAL[1]}"
 [[ "$SUFFIX" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || fail "user suffix must be lowercase letters, digits, and hyphens: $SUFFIX"
 case "$PROFILE" in "" | default) fail "use the personal profile (workout-personal), never the default profile" ;; esac
 [ "$DEACTIVATE_OLD" -eq 0 ] || [ "$CMD" = rotate ] || fail "--deactivate-old works only with rotate"
+[ "$OVERWRITE" -eq 0 ] || [ "$CMD" = create ] || [ "$CMD" = rotate ] || fail "--overwrite works only with create and rotate"
 
 IAM_USER="sirloinbh-apps-${SUFFIX}"
 aws_iam() { aws iam "$@" --profile "$PROFILE"; }
@@ -228,6 +238,31 @@ key_on_server() {
 
 # Try the connection first: a wrong address or a blocked IP then stops here, before a key exists.
 server_ssh true </dev/null || fail "cannot connect to the server over SSH; no key was made"
+
+# Then look at whose key id the file holds (#191). The value itself is never printed: with a wrong --vars it could
+# be a secret.
+BEFORE_SCRIPT='set -u
+f=$1; idv=$2; old=$3
+if err=$(LC_ALL=C ls -d -- "$f" 2>&1); then
+  [ -f "$f" ] && [ -r "$f" ] || { echo "cannot read $f" >&2; exit 1; }
+  ids=$(sed -n "s/^${idv}=//p" "$f" | tr -d "\015\042\047" | sed "s/[[:space:]]*$//" | grep -v "^$" | sort -u)
+  if [ -z "$ids" ]; then echo "ID NONE"; elif [ "$ids" = "$old" ]; then echo "ID CURRENT"; else echo "ID OTHER"; fi
+else
+  case "$err" in *"No such file or directory"*) echo "ID NONE" ;; *) echo "$err" >&2; exit 1 ;; esac
+fi'
+if [ "$OVERWRITE" -eq 1 ]; then
+  say "--overwrite: not checking which key id $ENV_PATH holds"
+else
+  BEFORE=$(server_ssh "$(printf 'bash -c %q _ %q %q %q' "$BEFORE_SCRIPT" "$ENV_PATH" "$ID_VAR" "$OLD_KEY_ID")" </dev/null) || true
+  HINT="check the path; if you are sure, add --overwrite"
+  case "$CMD:$BEFORE" in
+    "create:ID NONE" | "rotate:ID CURRENT") ;;
+    "create:ID OTHER") fail "$ENV_PATH already has a value for $ID_VAR, maybe the key of another app; no key was made ($HINT)" ;;
+    "rotate:ID NONE") fail "$ENV_PATH has no $ID_VAR, so $IAM_USER is not used there; no key was made ($HINT)" ;;
+    "rotate:ID OTHER") fail "$ID_VAR in $ENV_PATH is not the current key $OLD_KEY_ID of $IAM_USER; no key was made ($HINT)" ;;
+    *) fail "cannot read $ENV_PATH on the server; no key was made" ;;
+  esac
+fi
 
 # Make the new key. The aws output is held in variables only. xtrace stays off.
 set +x
