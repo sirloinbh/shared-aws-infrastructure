@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# One-time bootstrap that lets Terraform manage its own IAM policies (#79) and caps the roles (#85)
-# and server users (#88) it manages. Steps are in docs/operations.md 1-2.
+# One-time bootstrap that lets Terraform manage its own IAM policies (#79), keeps it from making
+# roles (#85, #187) and caps the server users (#88) it manages. Steps are in docs/operations.md 1-2.
 # Run it in AWS CloudShell of the personal account, signed in as root or an administrator, not as
 # terraform-workout. It is safe to run again: each step changes AWS only when it differs from below.
 #
-#   1. Policy `terraform-role-boundary`: the most a role that terraform-workout creates can ever do
-#      (upload the wiki site and clear its cache). terraform-boundary lets the user create a role,
-#      write its policy, or set its boundary only with this boundary, and never remove it (#85).
-#   1b. Policy `terraform-server-user-boundary`: the most a server user (`sirloinbh-apps-*`) can ever
+#   1. Policy `terraform-server-user-boundary`: the most a server user (`sirloinbh-apps-*`) can ever
 #      do (upload backups, write the certbot TXT record, read app keys, use the study-log, money-ledger, cert-manager and life-journal files, send the
-#      uptime metrics, publish to the uptime topic and send email through SES, #120). The
-#      same rules as for roles hold for these users and their inline policies (#88).
+#      uptime metrics, publish to the uptime topic and send email through SES, #120).
+#      terraform-boundary lets the user create a server user, write its policy, or set its boundary only
+#      with this boundary, and never remove it (#88).
 #   2. Policy `terraform-boundary`: the most terraform-workout can ever do. It is set as the user's
-#      permissions boundary, so every policy Terraform writes for itself is capped by it.
+#      permissions boundary, so every policy Terraform writes for itself is capped by it. It allows no
+#      IAM role at all.
 #   3. Policy `terraform-iam-self`: lets terraform-workout create, version and delete policies named
 #      `terraform-*` and attach them only to itself, set the server user boundary on a server user, and
 #      create, deactivate and delete the access keys of the server users (scripts/server-key.sh, #138).
-#   All four are guarded: the user cannot edit or delete them or remove its own boundary, so
+#   All three are guarded: the user cannot edit or delete them or remove its own boundary, so
 #   Terraform cannot widen either cap.
+#   4. Deletes the policy `terraform-role-boundary`, which only the old CloudFront wiki used (#187).
 set -euo pipefail
 export AWS_PAGER=""
 
@@ -61,6 +61,27 @@ upsert_policy() {
   fi
   aws iam create-policy-version --policy-arn "$arn" --policy-document "$doc" --set-as-default >/dev/null
   say "policy $name updated to the new version"
+}
+
+# Deletes a policy that earlier versions of this script made. It stops while anything still uses the policy.
+retire_policy() {
+  local name="$1" arn="arn:aws:iam::${ACCOUNT}:policy/$1" used versions version
+  if ! used=$(aws iam get-policy --policy-arn "$arn" \
+      --query 'Policy.[AttachmentCount,PermissionsBoundaryUsageCount]' --output text 2>&1); then
+    case "$used" in
+      *NoSuchEntity*) say "policy $name is already gone"; return ;;
+      *) fail "reading policy $name: $used" ;;
+    esac
+  fi
+  [ "$(tr -s '[:space:]' ' ' <<<"$used")" = "0 0 " ] \
+    || fail "policy $name is still used (attachments and boundary uses: $used); not deleted"
+  versions=$(aws iam list-policy-versions --policy-arn "$arn" \
+    --query 'Versions[?IsDefaultVersion==`false`].VersionId' --output text)
+  for version in $versions; do
+    aws iam delete-policy-version --policy-arn "$arn" --version-id "$version"
+  done
+  aws iam delete-policy --policy-arn "$arn"
+  say "policy $name deleted"
 }
 
 # Checks one simulated decision for terraform-workout: "allowed", or "denied" (explicit or implicit).
@@ -119,9 +140,8 @@ say "user $TF_USER exists"
 
 BOUNDARY_ARN="arn:aws:iam::${ACCOUNT}:policy/terraform-boundary"
 SELF_ARN="arn:aws:iam::${ACCOUNT}:policy/terraform-iam-self"
-ROLE_BOUNDARY_ARN="arn:aws:iam::${ACCOUNT}:policy/terraform-role-boundary"
 SERVER_USER_BOUNDARY_ARN="arn:aws:iam::${ACCOUNT}:policy/terraform-server-user-boundary"
-GUARDED="\"${BOUNDARY_ARN}\", \"${SELF_ARN}\", \"${ROLE_BOUNDARY_ARN}\", \"${SERVER_USER_BOUNDARY_ARN}\""
+GUARDED="\"${BOUNDARY_ARN}\", \"${SELF_ARN}\", \"${SERVER_USER_BOUNDARY_ARN}\""
 # The user may set the server user boundary on a server user (#88), but it can never change its own
 # boundary or remove any user's boundary.
 GUARD_STATEMENTS=$(cat <<EOF
@@ -165,38 +185,7 @@ for svc in guardduty.amazonaws.com access-analyzer.amazonaws.com; do
   fi
 done
 
-# --- 1. The role boundary ---------------------------------------------------------------------
-# What the wiki deploy role needs (wiki.tf, aws_iam_role_policy.wiki_deploy), and nothing else. A role
-# that carries it can do no more, whatever inline policy or trust policy Terraform gives it.
-ROLE_BOUNDARY=$(cat <<EOF
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "ListSiteFiles",
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::sirloinbh-wiki-site-*"
-    },
-    {
-      "Sid": "WriteSiteFiles",
-      "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::sirloinbh-wiki-site-*/*"
-    },
-    {
-      "Sid": "RefreshCache",
-      "Effect": "Allow",
-      "Action": "cloudfront:CreateInvalidation",
-      "Resource": "arn:aws:cloudfront::${ACCOUNT}:distribution/*"
-    }
-  ]
-}
-EOF
-)
-upsert_policy terraform-role-boundary "$ROLE_BOUNDARY"
-
-# --- 1b. The server user boundary --------------------------------------------------------------
+# --- 1. The server user boundary ----------------------------------------------------------------
 # What the four server users need together (#88), and nothing else: the inline policies in backup.tf,
 # dns.tf, secrets.tf and files.tf. A server key can do no more, whatever inline policy Terraform writes.
 # The app keys are SecureString parameters under the AWS managed key alias/aws/ssm. Its key policy
@@ -350,9 +339,9 @@ upsert_policy terraform-server-user-boundary "$SERVER_USER_BOUNDARY"
 
 # --- 2. The user's boundary -------------------------------------------------------------------
 # Services this repo uses. IAM is limited to the resources Terraform manages: the server users
-# (sirloinbh-apps-*), the wiki deploy role and its OIDC provider, the terraform-* policies, and itself.
-# A managed policy holds at most 6,144 characters without whitespace (#126). This one is close: measure it
-# with  printf '%s' "$BOUNDARY" | tr -d ' \n\t' | wc -c  before adding a statement, and put new
+# (sirloinbh-apps-*), the terraform-* policies, and itself.
+# A managed policy holds at most 6,144 characters without whitespace (#126). Measure it with
+# scripts/test-bootstrap-policies.sh before adding a statement, and put new
 # actions on "*" into AccountWide instead of a new statement.
 BOUNDARY=$(cat <<EOF
 {
@@ -361,7 +350,7 @@ BOUNDARY=$(cat <<EOF
     {
       "Sid": "Services",
       "Effect": "Allow",
-      "Action": ["lightsail:*", "route53:*", "budgets:*", "cloudfront:*", "acm:*", "guardduty:*", "access-analyzer:*"],
+      "Action": ["lightsail:*", "route53:*", "budgets:*", "guardduty:*", "access-analyzer:*"],
       "Resource": "*"
     },
     {
@@ -455,33 +444,6 @@ BOUNDARY=$(cat <<EOF
       "Condition": { "StringEquals": { "iam:PermissionsBoundary": "${SERVER_USER_BOUNDARY_ARN}" } }
     },
     {
-      "Sid": "GitHubOidcProvider",
-      "Effect": "Allow",
-      "Action": [
-        "iam:CreateOpenIDConnectProvider", "iam:GetOpenIDConnectProvider", "iam:DeleteOpenIDConnectProvider",
-        "iam:TagOpenIDConnectProvider", "iam:UntagOpenIDConnectProvider", "iam:ListOpenIDConnectProviders",
-        "iam:AddClientIDToOpenIDConnectProvider", "iam:UpdateOpenIDConnectProviderThumbprint"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "WikiDeployRole",
-      "Effect": "Allow",
-      "Action": [
-        "iam:GetRole", "iam:DeleteRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
-        "iam:TagRole", "iam:UntagRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies",
-        "iam:ListInstanceProfilesForRole", "iam:GetRolePolicy", "iam:DeleteRolePolicy"
-      ],
-      "Resource": "arn:aws:iam::${ACCOUNT}:role/sirloinbh-wiki-*"
-    },
-    {
-      "Sid": "WikiDeployRoleWithBoundary",
-      "Effect": "Allow",
-      "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary"],
-      "Resource": "arn:aws:iam::${ACCOUNT}:role/sirloinbh-wiki-*",
-      "Condition": { "StringEquals": { "iam:PermissionsBoundary": "${ROLE_BOUNDARY_ARN}" } }
-    },
-    {
       "Sid": "TerraformPolicies",
       "Effect": "Allow",
       "Action": [
@@ -505,11 +467,13 @@ BOUNDARY=$(cat <<EOF
       "Condition": { "ArnNotLike": { "iam:PolicyARN": "arn:aws:iam::${ACCOUNT}:policy/terraform-*" } }
     },
     {
-      "Sid": "OnlyBoundedRoles",
+      "Sid": "NoRoles",
       "Effect": "Deny",
-      "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary"],
-      "Resource": "*",
-      "Condition": { "StringNotEquals": { "iam:PermissionsBoundary": "${ROLE_BOUNDARY_ARN}" } }
+      "Action": [
+        "iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:UpdateAssumeRolePolicy",
+        "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary"
+      ],
+      "Resource": "*"
     },
     {
       "Sid": "OnlyBoundedServerUsers",
@@ -517,12 +481,6 @@ BOUNDARY=$(cat <<EOF
       "Action": ["iam:CreateUser", "iam:PutUserPolicy", "iam:AttachUserPolicy", "iam:PutUserPermissionsBoundary"],
       "Resource": "arn:aws:iam::${ACCOUNT}:user/sirloinbh-apps-*",
       "Condition": { "StringNotEquals": { "iam:PermissionsBoundary": "${SERVER_USER_BOUNDARY_ARN}" } }
-    },
-    {
-      "Sid": "KeepRoleBoundary",
-      "Effect": "Deny",
-      "Action": "iam:DeleteRolePermissionsBoundary",
-      "Resource": "*"
     },
     {
       "Sid": "NoAssumeRole",
@@ -602,6 +560,10 @@ else
   say "terraform-iam-self attached to $TF_USER"
 fi
 
+# --- 5b. Remove the old role boundary (#187) ---------------------------------------------------
+# After steps 2 and 4, because the earlier versions of those two policies name it.
+retire_policy terraform-role-boundary
+
 # --- 6. Check the result with the IAM policy simulator ---------------------------------------
 STATE_POLICY="arn:aws:iam::${ACCOUNT}:policy/terraform-state"
 expect_decision allowed iam:CreatePolicyVersion "$STATE_POLICY" "can version terraform-* policies"
@@ -612,17 +574,17 @@ expect_decision denied iam:AttachUserPolicy "$USER_ARN" "cannot attach Administr
 expect_decision denied iam:DeleteUserPermissionsBoundary "$USER_ARN" "cannot remove its boundary"
 expect_decision denied iam:CreatePolicyVersion "$BOUNDARY_ARN" "cannot edit terraform-boundary"
 expect_decision denied iam:CreatePolicyVersion "$SELF_ARN" "cannot edit terraform-iam-self"
-expect_decision denied iam:CreatePolicyVersion "$ROLE_BOUNDARY_ARN" "cannot edit terraform-role-boundary"
-WIKI_ROLE="arn:aws:iam::${ACCOUNT}:role/sirloinbh-wiki-deploy"
-expect_decision denied iam:CreateRole "$WIKI_ROLE" "cannot create a wiki role without the role boundary"
-expect_decision denied iam:CreateRole "$WIKI_ROLE" "cannot create a wiki role with another boundary"   --context-entries "ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=${BOUNDARY_ARN},ContextKeyType=string"
-expect_decision allowed iam:CreateRole "$WIKI_ROLE" "can create a wiki role with the role boundary"   --context-entries "ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=${ROLE_BOUNDARY_ARN},ContextKeyType=string"
-expect_decision denied iam:PutRolePolicy "$WIKI_ROLE" "cannot write the policy of a role without the role boundary"
-expect_decision denied iam:DeleteRolePermissionsBoundary "$WIKI_ROLE" "cannot remove a role's boundary"
+ANY_ROLE="arn:aws:iam::${ACCOUNT}:role/sirloinbh-any"
+expect_boundary_decision denied iam:CreateRole "$ANY_ROLE" "cannot create a role"
+expect_boundary_decision denied iam:CreateRole "$ANY_ROLE" "cannot create a role with a permissions boundary" \
+  --context-entries "ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=${SERVER_USER_BOUNDARY_ARN},ContextKeyType=string"
+expect_boundary_decision denied iam:PutRolePolicy "$ANY_ROLE" "cannot write the policy of a role"
+expect_boundary_decision denied iam:UpdateAssumeRolePolicy "$ANY_ROLE" "cannot change who may use a role"
+expect_boundary_decision denied iam:DeleteRolePermissionsBoundary "$ANY_ROLE" "cannot remove a role's boundary"
 
 # Server users (#88).
 WITH_SERVER_BOUNDARY="ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=${SERVER_USER_BOUNDARY_ARN},ContextKeyType=string"
-WITH_OTHER_BOUNDARY="ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=${ROLE_BOUNDARY_ARN},ContextKeyType=string"
+WITH_OTHER_BOUNDARY="ContextKeyName=iam:PermissionsBoundary,ContextKeyValues=${BOUNDARY_ARN},ContextKeyType=string"
 expect_decision denied iam:PutUserPermissionsBoundary "$USER_ARN" "cannot change its boundary" \
   --context-entries "$WITH_SERVER_BOUNDARY"
 expect_decision denied iam:CreatePolicyVersion "$SERVER_USER_BOUNDARY_ARN" "cannot edit terraform-server-user-boundary"
